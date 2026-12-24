@@ -8,8 +8,17 @@ import {
   Paper,
   MenuItem,
   CircularProgress,
-  Alert
+  Alert,
+  Chip,
+  List,
+  ListItem,
+  ListItemIcon,
+  ListItemText,
+  Card,
+  CardContent,
+  Divider
 } from '@mui/material';
+import { InfoOutlined } from '@mui/icons-material';
 import { predictFraud } from '../services/api';
 
 function ClaimAnalysis() {
@@ -30,6 +39,20 @@ function ClaimAnalysis() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [validationErrors, setValidationErrors] = useState({});
+
+  // Helper function to get risk color
+  const getRiskColor = (riskLevel) => {
+    switch (riskLevel) {
+      case 'HIGH':
+        return '#f44336';
+      case 'MEDIUM':
+        return '#ff9800';
+      case 'LOW':
+        return '#4caf50';
+      default:
+        return '#757575';
+    }
+  };
 
   // Specialty options
   const specialties = [
@@ -409,25 +432,139 @@ function ClaimAnalysis() {
         {/* Right Side - Results */}
         <Grid item xs={12} md={6}>
           {error && (
-            <Alert severity="warning" sx={{ mb: 2 }}>
+            <Alert severity="error" sx={{ mb: 2 }}>
               {error}
             </Alert>
           )}
 
           {result ? (
-            <Paper elevation={2} sx={{ p: 3 }}>
-              <Typography variant="h6" gutterBottom>
-                Analysis Results
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Results display will be implemented in Task 3.6
-              </Typography>
-              <Box sx={{ mt: 2 }}>
-                <pre style={{ fontSize: '12px', overflow: 'auto' }}>
-                  {JSON.stringify(result, null, 2)}
-                </pre>
-              </Box>
-            </Paper>
+            <Card elevation={2}>
+              <CardContent>
+                {/* Fraud Probability - Large Display */}
+                <Box sx={{ textAlign: 'center', mb: 3 }}>
+                  <Typography
+                    variant="h3"
+                    component="div"
+                    fontWeight="bold"
+                    sx={{ color: getRiskColor(result.risk_level) }}
+                  >
+                    {(result.fraud_probability * 100).toFixed(1)}%
+                  </Typography>
+                  <Typography variant="subtitle1" color="text.secondary">
+                    Fraud Probability
+                  </Typography>
+                </Box>
+
+                <Divider sx={{ mb: 3 }} />
+
+                {/* Risk Level & Prediction Badges */}
+                <Box sx={{ display: 'flex', gap: 1, justifyContent: 'center', mb: 3 }}>
+                  <Chip
+                    label={result.risk_level}
+                    color={
+                      result.risk_level === 'HIGH'
+                        ? 'error'
+                        : result.risk_level === 'MEDIUM'
+                        ? 'warning'
+                        : 'success'
+                    }
+                    sx={{ fontWeight: 'bold', fontSize: '0.9rem' }}
+                  />
+                  <Chip
+                    label={result.prediction}
+                    color={result.prediction === 'FRAUD' ? 'error' : 'success'}
+                    variant="outlined"
+                    sx={{ fontWeight: 'bold', fontSize: '0.9rem' }}
+                  />
+                </Box>
+
+                {/* Confidence Score */}
+                {result.confidence_score && (
+                  <Box sx={{ mb: 3, textAlign: 'center' }}>
+                    <Typography variant="body2" color="text.secondary">
+                      Confidence Score: {(result.confidence_score * 100).toFixed(1)}%
+                    </Typography>
+                  </Box>
+                )}
+
+                <Divider sx={{ mb: 3 }} />
+
+                {/* Explanation Section */}
+                {result.explanation && result.explanation.length > 0 && (
+                  <Box sx={{ mb: 3 }}>
+                    <Typography variant="h6" gutterBottom sx={{ mb: 2 }}>
+                      Explanation
+                    </Typography>
+                    <List dense>
+                      {result.explanation.map((item, index) => (
+                        <ListItem key={index} sx={{ pl: 0 }}>
+                          <ListItemIcon sx={{ minWidth: 36 }}>
+                            <InfoOutlined color="primary" fontSize="small" />
+                          </ListItemIcon>
+                          <ListItemText
+                            primary={item}
+                            primaryTypographyProps={{
+                              variant: 'body2',
+                              sx: { lineHeight: 1.6 }
+                            }}
+                          />
+                        </ListItem>
+                      ))}
+                    </List>
+                  </Box>
+                )}
+
+                {/* Detected Flags */}
+                {result.flags && result.flags.length > 0 && (
+                  <Box>
+                    <Typography variant="h6" gutterBottom sx={{ mb: 2 }}>
+                      Detected Flags
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                      {result.flags.map((flag, index) => (
+                        <Chip
+                          key={index}
+                          label={flag.replace(/_/g, ' ')}
+                          variant="outlined"
+                          color="warning"
+                          size="small"
+                        />
+                      ))}
+                    </Box>
+                  </Box>
+                )}
+
+                {/* Model Layer Predictions (Optional Debug Info) */}
+                {result.layer_predictions && (
+                  <Box sx={{ mt: 3, pt: 2, borderTop: '1px solid #e0e0e0' }}>
+                    <Typography variant="caption" color="text.secondary" gutterBottom>
+                      Model Predictions:
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 2, mt: 1, flexWrap: 'wrap' }}>
+                      {result.layer_predictions.rules_engine !== undefined && (
+                        <Typography variant="caption" color="text.secondary">
+                          Rules: {result.layer_predictions.rules_engine ? 'FRAUD' : 'LEGIT'}
+                        </Typography>
+                      )}
+                      {result.layer_predictions.isolation_forest !== undefined && (
+                        <Typography variant="caption" color="text.secondary">
+                          Isolation: {typeof result.layer_predictions.isolation_forest === 'number'
+                            ? result.layer_predictions.isolation_forest.toFixed(2)
+                            : result.layer_predictions.isolation_forest ? 'FRAUD' : 'LEGIT'}
+                        </Typography>
+                      )}
+                      {result.layer_predictions.xgboost !== undefined && (
+                        <Typography variant="caption" color="text.secondary">
+                          XGBoost: {typeof result.layer_predictions.xgboost === 'number'
+                            ? result.layer_predictions.xgboost.toFixed(2)
+                            : result.layer_predictions.xgboost}
+                        </Typography>
+                      )}
+                    </Box>
+                  </Box>
+                )}
+              </CardContent>
+            </Card>
           ) : (
             <Paper
               elevation={2}
@@ -437,7 +574,8 @@ function ClaimAnalysis() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: '#f5f5f5'
+                backgroundColor: '#f5f5f5',
+                minHeight: '400px'
               }}
             >
               <Typography variant="body1" color="text.secondary" align="center">

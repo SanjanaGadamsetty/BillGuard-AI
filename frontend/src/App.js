@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, NavLink } from 'react-router-dom';
 import {
   AppBar,
   Toolbar,
@@ -32,19 +32,32 @@ function App() {
           {/* Navigation Buttons */}
           <Button
             color="inherit"
-            component={Link}
+            component={NavLink}
             to="/"
+            end
             startIcon={<DashboardIcon />}
-            sx={{ mr: 2 }}
+            sx={{
+              mr: 1,
+              '&.active': {
+                backgroundColor: 'rgba(255,255,255,0.18)',
+                borderRadius: 1,
+              },
+            }}
           >
             Dashboard
           </Button>
 
           <Button
             color="inherit"
-            component={Link}
+            component={NavLink}
             to="/claim"
             startIcon={<AssessmentIcon />}
+            sx={{
+              '&.active': {
+                backgroundColor: 'rgba(255,255,255,0.18)',
+                borderRadius: 1,
+              },
+            }}
           >
             Analyze Claim
           </Button>

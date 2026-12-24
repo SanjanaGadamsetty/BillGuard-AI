@@ -16,18 +16,49 @@ import {
   ListItemText,
   Card,
   CardContent,
-  Divider
+  Divider,
+  LinearProgress,
+  Tooltip,
+  Table,
+  TableBody,
+  TableRow,
+  TableCell,
 } from '@mui/material';
-import { InfoOutlined } from '@mui/icons-material';
+import {
+  InfoOutlined,
+  CheckCircle,
+  Cancel,
+  FlashOn,
+  Lightbulb,
+} from '@mui/icons-material';
 import { predictFraud } from '../services/api';
 
 const getRiskColor = (riskLevel) => {
   switch (riskLevel) {
-    case 'HIGH': return '#f44336';
-    case 'MEDIUM': return '#ff9800';
-    case 'LOW': return '#4caf50';
+    case 'HIGH': return '#d32f2f';
+    case 'MEDIUM': return '#f57c00';
+    case 'LOW': return '#388e3c';
     default: return '#757575';
   }
+};
+
+const getRiskBg = (riskLevel) => {
+  switch (riskLevel) {
+    case 'HIGH': return '#fdecea';
+    case 'MEDIUM': return '#fff3e0';
+    case 'LOW': return '#e8f5e9';
+    default: return '#f5f5f5';
+  }
+};
+
+const FLAG_INFO = {
+  HIGH_EM_CODE: 'Highest-level E&M code (99215) billed — statistically associated with upcoding',
+  AMOUNT_DEVIATION: 'Claim amount significantly above the specialty average',
+  WEEKEND_SERVICE: 'Service billed on a weekend — common phantom billing indicator',
+  HIGH_RISK_PROVIDER: 'Provider has a historical fraud rate above 10%',
+  HIGH_99215_USAGE: 'Provider bills 99215 at an abnormally high rate vs peers',
+  HIGH_VOLUME_PROVIDER: 'Provider claim volume is unusually high',
+  HIGH_CODE_HIGH_AMOUNT: 'High E&M code combined with a high billed amount',
 };
 
 const specialties = [
@@ -38,7 +69,7 @@ const specialties = [
   'General Surgery',
   'Pediatrics',
   'Dermatology',
-  'Psychiatry'
+  'Psychiatry',
 ];
 
 const INITIAL_FORM = {
@@ -51,12 +82,65 @@ const INITIAL_FORM = {
   date_of_service: '',
   patient_id: '',
   patient_age: '',
-  patient_gender: 'M'
+  patient_gender: 'M',
 };
+
+const DEMO_SCENARIOS = [
+  {
+    label: 'Legitimate',
+    color: 'success',
+    description: '99213 · $142 · Weekday',
+    data: {
+      claim_id: 'DEMO_LEGIT_001',
+      provider_npi: '1026224160',
+      specialty: 'Internal Medicine',
+      procedure_code: '99213',
+      diagnosis_code: 'Z00.00',
+      claim_amount: '142',
+      date_of_service: '2024-06-17',
+      patient_id: 'PAT_DEMO_001',
+      patient_age: '45',
+      patient_gender: 'M',
+    },
+  },
+  {
+    label: 'Upcoding',
+    color: 'error',
+    description: '99215 · $245 · Weekday',
+    data: {
+      claim_id: 'DEMO_FRAUD_002',
+      provider_npi: '1063407935',
+      specialty: 'Internal Medicine',
+      procedure_code: '99215',
+      diagnosis_code: 'J06.9',
+      claim_amount: '245',
+      date_of_service: '2024-06-17',
+      patient_id: 'PAT_DEMO_002',
+      patient_age: '62',
+      patient_gender: 'F',
+    },
+  },
+  {
+    label: 'Phantom',
+    color: 'warning',
+    description: '99214 · $180 · Sunday',
+    data: {
+      claim_id: 'DEMO_PHANTOM_003',
+      provider_npi: '1063407935',
+      specialty: 'Internal Medicine',
+      procedure_code: '99214',
+      diagnosis_code: 'M54.5',
+      claim_amount: '180',
+      date_of_service: '2024-06-16',
+      patient_id: 'PAT_DEMO_003',
+      patient_age: '38',
+      patient_gender: 'F',
+    },
+  },
+];
 
 function ClaimAnalysis() {
   const [formData, setFormData] = useState(INITIAL_FORM);
-
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -64,64 +148,44 @@ function ClaimAnalysis() {
 
   const handleChange = useCallback((e) => {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
-    setValidationErrors(prev => prev[name] ? { ...prev, [name]: null } : prev);
+    setFormData((prev) => ({ ...prev, [name]: value }));
+    setValidationErrors((prev) => (prev[name] ? { ...prev, [name]: null } : prev));
+  }, []);
+
+  const loadDemo = useCallback((scenario) => {
+    setFormData(scenario.data);
+    setResult(null);
+    setError(null);
+    setValidationErrors({});
   }, []);
 
   const validateForm = useCallback(() => {
     const errors = {};
-
-    // Required fields
-    if (!formData.claim_id.trim()) {
-      errors.claim_id = 'Claim ID is required';
-    }
-
-    // Provider NPI - must be 10 digits
+    if (!formData.claim_id.trim()) errors.claim_id = 'Required';
     if (!formData.provider_npi.trim()) {
-      errors.provider_npi = 'Provider NPI is required';
+      errors.provider_npi = 'Required';
     } else if (!/^\d{10}$/.test(formData.provider_npi)) {
-      errors.provider_npi = 'Provider NPI must be exactly 10 digits';
+      errors.provider_npi = 'Must be exactly 10 digits';
     }
-
-    // Procedure code - must be 5 digits
     if (!formData.procedure_code.trim()) {
-      errors.procedure_code = 'Procedure code is required';
+      errors.procedure_code = 'Required';
     } else if (!/^\d{5}$/.test(formData.procedure_code)) {
-      errors.procedure_code = 'Procedure code must be exactly 5 digits';
+      errors.procedure_code = 'Must be exactly 5 digits';
     }
-
-    // Diagnosis code
-    if (!formData.diagnosis_code.trim()) {
-      errors.diagnosis_code = 'Diagnosis code is required';
-    }
-
-    // Claim amount - must be positive
+    if (!formData.diagnosis_code.trim()) errors.diagnosis_code = 'Required';
     if (!formData.claim_amount) {
-      errors.claim_amount = 'Claim amount is required';
+      errors.claim_amount = 'Required';
     } else if (parseFloat(formData.claim_amount) <= 0) {
-      errors.claim_amount = 'Claim amount must be greater than 0';
+      errors.claim_amount = 'Must be > 0';
     }
-
-    // Date of service
-    if (!formData.date_of_service) {
-      errors.date_of_service = 'Date of service is required';
-    }
-
-    // Patient ID
-    if (!formData.patient_id.trim()) {
-      errors.patient_id = 'Patient ID is required';
-    }
-
-    // Patient age - must be 0-120
+    if (!formData.date_of_service) errors.date_of_service = 'Required';
+    if (!formData.patient_id.trim()) errors.patient_id = 'Required';
     if (!formData.patient_age) {
-      errors.patient_age = 'Patient age is required';
+      errors.patient_age = 'Required';
     } else {
       const age = parseInt(formData.patient_age);
-      if (age < 0 || age > 120) {
-        errors.patient_age = 'Patient age must be between 0 and 120';
-      }
+      if (age < 0 || age > 120) errors.patient_age = 'Must be 0–120';
     }
-
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
   }, [formData]);
@@ -140,20 +204,21 @@ function ClaimAnalysis() {
     } catch (err) {
       if (!err.response) {
         if (err.code === 'ECONNABORTED') {
-          setError('Request timed out after 10 seconds. The server may be overloaded — please try again.');
+          setError('Request timed out after 10 seconds. Please try again.');
         } else {
-          setError('Unable to connect to server. Please ensure the backend is running: python backend/main.py');
+          setError(
+            'Unable to connect to server. Please ensure the backend is running: python backend/main.py'
+          );
         }
       } else if (err.response.status === 422) {
-        const errors = err.response.data?.errors;
-        if (errors && errors.length > 0) {
-          const messages = errors.map(e => `${e.field}: ${e.detail}`).join('; ');
-          setError(`Invalid input — ${messages}`);
+        const errs = err.response.data?.errors;
+        if (errs?.length) {
+          setError(`Invalid input — ${errs.map((e) => `${e.field}: ${e.detail}`).join('; ')}`);
         } else {
           setError('Invalid input data. Please check all fields and try again.');
         }
       } else if (err.response.status === 503) {
-        setError('ML models are not loaded. Please restart the backend server and wait for startup to complete.');
+        setError('ML models not loaded. Please restart the backend server.');
       } else if (err.response.status >= 500) {
         setError('Server error. Please try again or restart the backend server.');
       } else {
@@ -165,15 +230,16 @@ function ClaimAnalysis() {
     }
   }, [formData]);
 
-  const handleSubmit = useCallback((e) => {
-    e.preventDefault();
-    if (!validateForm()) return;
-    submitClaim();
-  }, [validateForm, submitClaim]);
+  const handleSubmit = useCallback(
+    (e) => {
+      e.preventDefault();
+      if (!validateForm()) return;
+      submitClaim();
+    },
+    [validateForm, submitClaim]
+  );
 
-  const handleRetry = useCallback(() => {
-    submitClaim();
-  }, [submitClaim]);
+  const handleRetry = useCallback(() => submitClaim(), [submitClaim]);
 
   const handleReset = useCallback(() => {
     setFormData(INITIAL_FORM);
@@ -182,24 +248,59 @@ function ClaimAnalysis() {
     setValidationErrors({});
   }, []);
 
+  const probPercent = result ? (result.fraud_probability * 100).toFixed(1) : '0';
+
   return (
     <Box sx={{ mt: 4 }}>
-      <Typography variant="h4" component="h1" gutterBottom sx={{ mb: 4 }}>
+      <Typography variant="h4" component="h1" fontWeight="bold" gutterBottom>
         Claim Analysis
       </Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+        Submit a healthcare claim to detect potential fraud using the 3-layer ML ensemble.
+      </Typography>
+
+      {/* Demo Scenario Buttons */}
+      <Paper
+        elevation={1}
+        sx={{ p: 2, mb: 3, backgroundColor: '#f8f9fa', border: '1px solid #e0e0e0' }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            <FlashOn sx={{ fontSize: 18, color: '#1976d2' }} />
+            <Typography variant="subtitle2" fontWeight="bold" color="primary">
+              Quick Demo:
+            </Typography>
+          </Box>
+          {DEMO_SCENARIOS.map((s) => (
+            <Tooltip key={s.label} title={s.description} placement="top">
+              <Button
+                variant="outlined"
+                color={s.color}
+                size="small"
+                onClick={() => loadDemo(s)}
+                sx={{ textTransform: 'none', fontWeight: 600 }}
+              >
+                {s.label}
+              </Button>
+            </Tooltip>
+          ))}
+          <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>
+            Click to pre-fill the form
+          </Typography>
+        </Box>
+      </Paper>
 
       <Grid container spacing={4}>
-        {/* Left Side - Form */}
+        {/* Left — Form */}
         <Grid item xs={12} md={6}>
           <Paper elevation={2} sx={{ p: 3 }}>
-            <Typography variant="h6" gutterBottom sx={{ mb: 3 }}>
-              Submit Claim for Analysis
+            <Typography variant="h6" fontWeight="bold" gutterBottom sx={{ mb: 2 }}>
+              Claim Details
             </Typography>
 
             <form onSubmit={handleSubmit}>
               <Grid container spacing={2}>
-                {/* Claim ID */}
-                <Grid item xs={12}>
+                <Grid item xs={12} sm={6}>
                   <TextField
                     fullWidth
                     label="Claim ID"
@@ -210,10 +311,10 @@ function ClaimAnalysis() {
                     error={!!validationErrors.claim_id}
                     helperText={validationErrors.claim_id}
                     placeholder="e.g., CLM123456"
+                    size="small"
                   />
                 </Grid>
 
-                {/* Provider NPI */}
                 <Grid item xs={12} sm={6}>
                   <TextField
                     fullWidth
@@ -226,11 +327,11 @@ function ClaimAnalysis() {
                     helperText={validationErrors.provider_npi || '10 digits'}
                     placeholder="e.g., 1234567890"
                     inputProps={{ maxLength: 10 }}
+                    size="small"
                   />
                 </Grid>
 
-                {/* Specialty */}
-                <Grid item xs={12} sm={6}>
+                <Grid item xs={12}>
                   <TextField
                     fullWidth
                     select
@@ -239,16 +340,16 @@ function ClaimAnalysis() {
                     value={formData.specialty}
                     onChange={handleChange}
                     required
+                    size="small"
                   >
-                    {specialties.map((specialty) => (
-                      <MenuItem key={specialty} value={specialty}>
-                        {specialty}
+                    {specialties.map((s) => (
+                      <MenuItem key={s} value={s}>
+                        {s}
                       </MenuItem>
                     ))}
                   </TextField>
                 </Grid>
 
-                {/* Procedure Code */}
                 <Grid item xs={12} sm={6}>
                   <TextField
                     fullWidth
@@ -258,13 +359,13 @@ function ClaimAnalysis() {
                     onChange={handleChange}
                     required
                     error={!!validationErrors.procedure_code}
-                    helperText={validationErrors.procedure_code || 'CPT/E&M code (5 digits)'}
+                    helperText={validationErrors.procedure_code || 'CPT/E&M (5 digits)'}
                     placeholder="e.g., 99213"
                     inputProps={{ maxLength: 5 }}
+                    size="small"
                   />
                 </Grid>
 
-                {/* Diagnosis Code */}
                 <Grid item xs={12} sm={6}>
                   <TextField
                     fullWidth
@@ -276,10 +377,10 @@ function ClaimAnalysis() {
                     error={!!validationErrors.diagnosis_code}
                     helperText={validationErrors.diagnosis_code || 'ICD-10 code'}
                     placeholder="e.g., E11.9"
+                    size="small"
                   />
                 </Grid>
 
-                {/* Claim Amount */}
                 <Grid item xs={12} sm={6}>
                   <TextField
                     fullWidth
@@ -291,15 +392,17 @@ function ClaimAnalysis() {
                     required
                     error={!!validationErrors.claim_amount}
                     helperText={validationErrors.claim_amount}
-                    placeholder="e.g., 185.50"
+                    placeholder="185.50"
                     inputProps={{ min: 0, step: 0.01 }}
                     InputProps={{
-                      startAdornment: <Typography sx={{ mr: 1 }}>$</Typography>
+                      startAdornment: (
+                        <Typography sx={{ mr: 0.5, color: 'text.secondary' }}>$</Typography>
+                      ),
                     }}
+                    size="small"
                   />
                 </Grid>
 
-                {/* Date of Service */}
                 <Grid item xs={12} sm={6}>
                   <TextField
                     fullWidth
@@ -312,10 +415,10 @@ function ClaimAnalysis() {
                     error={!!validationErrors.date_of_service}
                     helperText={validationErrors.date_of_service}
                     InputLabelProps={{ shrink: true }}
+                    size="small"
                   />
                 </Grid>
 
-                {/* Patient ID */}
                 <Grid item xs={12} sm={6}>
                   <TextField
                     fullWidth
@@ -327,43 +430,42 @@ function ClaimAnalysis() {
                     error={!!validationErrors.patient_id}
                     helperText={validationErrors.patient_id}
                     placeholder="e.g., PAT987654"
+                    size="small"
                   />
                 </Grid>
 
-                {/* Patient Age */}
                 <Grid item xs={12} sm={3}>
                   <TextField
                     fullWidth
-                    label="Patient Age"
+                    label="Age"
                     name="patient_age"
                     type="number"
                     value={formData.patient_age}
                     onChange={handleChange}
                     required
                     error={!!validationErrors.patient_age}
-                    helperText={validationErrors.patient_age}
-                    placeholder="e.g., 45"
+                    helperText={validationErrors.patient_age || '0–120'}
                     inputProps={{ min: 0, max: 120 }}
+                    size="small"
                   />
                 </Grid>
 
-                {/* Patient Gender */}
                 <Grid item xs={12} sm={3}>
                   <TextField
                     fullWidth
                     select
-                    label="Patient Gender"
+                    label="Gender"
                     name="patient_gender"
                     value={formData.patient_gender}
                     onChange={handleChange}
                     required
+                    size="small"
                   >
                     <MenuItem value="M">Male</MenuItem>
                     <MenuItem value="F">Female</MenuItem>
                   </TextField>
                 </Grid>
 
-                {/* Submit Button */}
                 <Grid item xs={12}>
                   <Button
                     type="submit"
@@ -372,12 +474,12 @@ function ClaimAnalysis() {
                     fullWidth
                     size="large"
                     disabled={loading}
-                    sx={{ mt: 2, py: 1.5 }}
+                    sx={{ mt: 1, py: 1.5, fontWeight: 'bold' }}
                   >
                     {loading ? (
                       <>
-                        <CircularProgress size={24} sx={{ mr: 1 }} color="inherit" />
-                        Analyzing...
+                        <CircularProgress size={22} sx={{ mr: 1 }} color="inherit" />
+                        Analyzing Claim…
                       </>
                     ) : (
                       'Analyze Claim'
@@ -385,15 +487,9 @@ function ClaimAnalysis() {
                   </Button>
                 </Grid>
 
-                {/* Reset Button */}
                 {(result || error) && (
                   <Grid item xs={12}>
-                    <Button
-                      variant="outlined"
-                      fullWidth
-                      onClick={handleReset}
-                      disabled={loading}
-                    >
+                    <Button variant="outlined" fullWidth onClick={handleReset} disabled={loading}>
                       Reset Form
                     </Button>
                   </Grid>
@@ -403,19 +499,14 @@ function ClaimAnalysis() {
           </Paper>
         </Grid>
 
-        {/* Right Side - Results */}
+        {/* Right — Results */}
         <Grid item xs={12} md={6}>
           {error && (
             <Alert
               severity="error"
               sx={{ mb: 2 }}
               action={
-                <Button
-                  color="inherit"
-                  size="small"
-                  onClick={handleRetry}
-                  disabled={loading}
-                >
+                <Button color="inherit" size="small" onClick={handleRetry} disabled={loading}>
                   Retry
                 </Button>
               }
@@ -425,75 +516,110 @@ function ClaimAnalysis() {
           )}
 
           {result ? (
-            <Card elevation={2}>
-              <CardContent>
-                {/* Fraud Probability - Large Display */}
-                <Box sx={{ textAlign: 'center', mb: 3 }}>
+            <Card elevation={3}>
+              {/* Colored banner header */}
+              <Box
+                sx={{
+                  px: 3,
+                  py: 2,
+                  backgroundColor: getRiskBg(result.risk_level),
+                  borderBottom: `3px solid ${getRiskColor(result.risk_level)}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1.5,
+                }}
+              >
+                {result.prediction === 'FRAUD' ? (
+                  <Cancel sx={{ fontSize: 32, color: getRiskColor(result.risk_level) }} />
+                ) : (
+                  <CheckCircle sx={{ fontSize: 32, color: getRiskColor(result.risk_level) }} />
+                )}
+                <Box>
                   <Typography
-                    variant="h3"
-                    component="div"
+                    variant="h5"
                     fontWeight="bold"
                     sx={{ color: getRiskColor(result.risk_level) }}
                   >
-                    {(result.fraud_probability * 100).toFixed(1)}%
+                    {result.prediction}
                   </Typography>
-                  <Typography variant="subtitle1" color="text.secondary">
-                    Fraud Probability
+                  <Typography variant="caption" color="text.secondary">
+                    Claim ID: {result.claim_id}
                   </Typography>
                 </Box>
-
-                <Divider sx={{ mb: 3 }} />
-
-                {/* Risk Level & Prediction Badges */}
-                <Box sx={{ display: 'flex', gap: 1, justifyContent: 'center', mb: 3 }}>
+                <Box sx={{ ml: 'auto' }}>
                   <Chip
-                    label={result.risk_level}
-                    color={
-                      result.risk_level === 'HIGH'
-                        ? 'error'
-                        : result.risk_level === 'MEDIUM'
-                        ? 'warning'
-                        : 'success'
-                    }
-                    sx={{ fontWeight: 'bold', fontSize: '0.9rem' }}
-                  />
-                  <Chip
-                    label={result.prediction}
-                    color={result.prediction === 'FRAUD' ? 'error' : 'success'}
-                    variant="outlined"
-                    sx={{ fontWeight: 'bold', fontSize: '0.9rem' }}
+                    label={`${result.risk_level} RISK`}
+                    sx={{
+                      backgroundColor: getRiskColor(result.risk_level),
+                      color: '#fff',
+                      fontWeight: 'bold',
+                      fontSize: '0.8rem',
+                    }}
                   />
                 </Box>
+              </Box>
 
-                {/* Confidence Score */}
-                {result.confidence_score && (
-                  <Box sx={{ mb: 3, textAlign: 'center' }}>
-                    <Typography variant="body2" color="text.secondary">
-                      Confidence Score: {(result.confidence_score * 100).toFixed(1)}%
+              <CardContent>
+                {/* Probability gauge */}
+                <Box sx={{ mb: 3 }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
+                    <Typography variant="subtitle2" fontWeight="bold">
+                      Fraud Probability
+                    </Typography>
+                    <Typography
+                      variant="h5"
+                      fontWeight="bold"
+                      sx={{ color: getRiskColor(result.risk_level) }}
+                    >
+                      {probPercent}%
                     </Typography>
                   </Box>
-                )}
-
-                <Divider sx={{ mb: 3 }} />
-
-                {/* Explanation Section */}
-                {result.explanation && result.explanation.length > 0 && (
-                  <Box sx={{ mb: 3 }}>
-                    <Typography variant="h6" gutterBottom sx={{ mb: 2 }}>
-                      Explanation
+                  <LinearProgress
+                    variant="determinate"
+                    value={result.fraud_probability * 100}
+                    sx={{
+                      height: 14,
+                      borderRadius: 7,
+                      backgroundColor: '#e0e0e0',
+                      '& .MuiLinearProgress-bar': {
+                        backgroundColor: getRiskColor(result.risk_level),
+                        borderRadius: 7,
+                      },
+                    }}
+                  />
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 0.5 }}>
+                    <Typography variant="caption" color="text.secondary">
+                      0% (Legitimate)
                     </Typography>
-                    <List dense>
-                      {result.explanation.map((item, index) => (
-                        <ListItem key={index} sx={{ pl: 0 }}>
-                          <ListItemIcon sx={{ minWidth: 36 }}>
-                            <InfoOutlined color="primary" fontSize="small" />
+                    <Typography variant="caption" color="text.secondary">
+                      Confidence: {(result.confidence_score * 100).toFixed(0)}%
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      100% (Fraud)
+                    </Typography>
+                  </Box>
+                </Box>
+
+                <Divider sx={{ mb: 2 }} />
+
+                {/* Explanation */}
+                {result.explanation?.length > 0 && (
+                  <Box sx={{ mb: 2 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
+                      <Lightbulb sx={{ fontSize: 18, color: '#ff9800' }} />
+                      <Typography variant="subtitle2" fontWeight="bold">
+                        Why this prediction?
+                      </Typography>
+                    </Box>
+                    <List dense disablePadding>
+                      {result.explanation.map((item, i) => (
+                        <ListItem key={i} sx={{ pl: 0, py: 0.5 }}>
+                          <ListItemIcon sx={{ minWidth: 32 }}>
+                            <InfoOutlined color="primary" sx={{ fontSize: 18 }} />
                           </ListItemIcon>
                           <ListItemText
                             primary={item}
-                            primaryTypographyProps={{
-                              variant: 'body2',
-                              sx: { lineHeight: 1.6 }
-                            }}
+                            primaryTypographyProps={{ variant: 'body2', sx: { lineHeight: 1.6 } }}
                           />
                         </ListItem>
                       ))}
@@ -501,54 +627,115 @@ function ClaimAnalysis() {
                   </Box>
                 )}
 
-                {/* Detected Flags */}
-                {result.flags && result.flags.length > 0 && (
-                  <Box>
-                    <Typography variant="h6" gutterBottom sx={{ mb: 2 }}>
-                      Detected Flags
+                {/* Flags */}
+                {result.flags?.length > 0 && (
+                  <Box sx={{ mb: 2 }}>
+                    <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1 }}>
+                      Risk Flags Detected
                     </Typography>
-                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                      {result.flags.map((flag, index) => (
-                        <Chip
-                          key={index}
-                          label={flag.replace(/_/g, ' ')}
-                          variant="outlined"
-                          color="warning"
-                          size="small"
-                        />
+                    <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+                      {result.flags.map((flag, i) => (
+                        <Tooltip
+                          key={i}
+                          title={FLAG_INFO[flag] || flag}
+                          placement="top"
+                          arrow
+                        >
+                          <Chip
+                            label={flag.replace(/_/g, ' ')}
+                            color="warning"
+                            size="small"
+                            sx={{ cursor: 'help', fontWeight: 600 }}
+                          />
+                        </Tooltip>
                       ))}
                     </Box>
+                    <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
+                      Hover over a flag for details
+                    </Typography>
                   </Box>
                 )}
 
-                {/* Model Layer Predictions (Optional Debug Info) */}
+                {/* Model layer breakdown */}
                 {result.layer_predictions && (
-                  <Box sx={{ mt: 3, pt: 2, borderTop: '1px solid #e0e0e0' }}>
-                    <Typography variant="caption" color="text.secondary" gutterBottom>
-                      Model Predictions:
+                  <>
+                    <Divider sx={{ mb: 2 }} />
+                    <Typography variant="subtitle2" fontWeight="bold" sx={{ mb: 1 }}>
+                      Model Layer Breakdown
                     </Typography>
-                    <Box sx={{ display: 'flex', gap: 2, mt: 1, flexWrap: 'wrap' }}>
-                      {result.layer_predictions.rules_engine !== undefined && (
-                        <Typography variant="caption" color="text.secondary">
-                          Rules: {result.layer_predictions.rules_engine ? 'FRAUD' : 'LEGIT'}
-                        </Typography>
-                      )}
-                      {result.layer_predictions.isolation_forest !== undefined && (
-                        <Typography variant="caption" color="text.secondary">
-                          Isolation: {typeof result.layer_predictions.isolation_forest === 'number'
-                            ? result.layer_predictions.isolation_forest.toFixed(2)
-                            : result.layer_predictions.isolation_forest ? 'FRAUD' : 'LEGIT'}
-                        </Typography>
-                      )}
-                      {result.layer_predictions.xgboost !== undefined && (
-                        <Typography variant="caption" color="text.secondary">
-                          XGBoost: {typeof result.layer_predictions.xgboost === 'number'
-                            ? result.layer_predictions.xgboost.toFixed(2)
-                            : result.layer_predictions.xgboost}
-                        </Typography>
-                      )}
-                    </Box>
-                  </Box>
+                    <Table size="small">
+                      <TableBody>
+                        <TableRow>
+                          <TableCell sx={{ border: 0, pl: 0, py: 0.5 }}>
+                            <Typography variant="caption" color="text.secondary">
+                              Rules Engine
+                            </Typography>
+                          </TableCell>
+                          <TableCell sx={{ border: 0, py: 0.5 }}>
+                            <Chip
+                              label={result.layer_predictions.rules_engine ? 'FRAUD' : 'LEGIT'}
+                              size="small"
+                              color={result.layer_predictions.rules_engine ? 'error' : 'success'}
+                              variant="outlined"
+                            />
+                          </TableCell>
+                          <TableCell sx={{ border: 0, py: 0.5 }}>
+                            <Typography variant="caption" color="text.secondary">
+                              Weight 20%
+                            </Typography>
+                          </TableCell>
+                        </TableRow>
+                        <TableRow>
+                          <TableCell sx={{ border: 0, pl: 0, py: 0.5 }}>
+                            <Typography variant="caption" color="text.secondary">
+                              Isolation Forest
+                            </Typography>
+                          </TableCell>
+                          <TableCell sx={{ border: 0, py: 0.5 }}>
+                            <Chip
+                              label={result.layer_predictions.isolation_forest === 'N/A' ? 'N/A' : result.layer_predictions.isolation_forest}
+                              size="small"
+                              variant="outlined"
+                            />
+                          </TableCell>
+                          <TableCell sx={{ border: 0, py: 0.5 }}>
+                            <Typography variant="caption" color="text.secondary">
+                              Weight 20%
+                            </Typography>
+                          </TableCell>
+                        </TableRow>
+                        <TableRow>
+                          <TableCell sx={{ border: 0, pl: 0, py: 0.5 }}>
+                            <Typography variant="caption" color="text.secondary">
+                              XGBoost
+                            </Typography>
+                          </TableCell>
+                          <TableCell sx={{ border: 0, py: 0.5 }}>
+                            <Chip
+                              label={
+                                typeof result.layer_predictions.xgboost === 'number'
+                                  ? `${(result.layer_predictions.xgboost * 100).toFixed(0)}%`
+                                  : result.layer_predictions.xgboost
+                              }
+                              size="small"
+                              color={
+                                typeof result.layer_predictions.xgboost === 'number' &&
+                                result.layer_predictions.xgboost > 0.5
+                                  ? 'error'
+                                  : 'success'
+                              }
+                              variant="outlined"
+                            />
+                          </TableCell>
+                          <TableCell sx={{ border: 0, py: 0.5 }}>
+                            <Typography variant="caption" color="text.secondary">
+                              Weight 60%
+                            </Typography>
+                          </TableCell>
+                        </TableRow>
+                      </TableBody>
+                    </Table>
+                  </>
                 )}
               </CardContent>
             </Card>
@@ -556,17 +743,24 @@ function ClaimAnalysis() {
             <Paper
               elevation={2}
               sx={{
-                p: 3,
+                p: 4,
                 height: '100%',
+                minHeight: 400,
                 display: 'flex',
+                flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: '#f5f5f5',
-                minHeight: '400px'
+                backgroundColor: '#fafafa',
+                border: '2px dashed #e0e0e0',
               }}
             >
-              <Typography variant="body1" color="text.secondary" align="center">
-                Fill out the form and click "Analyze Claim" to see fraud detection results
+              <InfoOutlined sx={{ fontSize: 48, color: '#bdbdbd', mb: 2 }} />
+              <Typography variant="h6" color="text.secondary" align="center" gutterBottom>
+                No Results Yet
+              </Typography>
+              <Typography variant="body2" color="text.secondary" align="center">
+                Fill in the claim details and click <strong>Analyze Claim</strong>, or use
+                a <strong>Quick Demo</strong> button above to try a pre-built scenario.
               </Typography>
             </Paper>
           )}

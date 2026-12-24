@@ -139,11 +139,15 @@ def engineer_features(
 
     provider_npi = str(raw_claim['provider_npi'])
 
-    # Lookup provider stats (use defaults if not found)
+    # Lookup provider stats — try string key first, then int key (pkl was saved
+    # with integer keys from pandas groupby, so both forms may appear).
     if provider_npi in provider_stats:
         prov = provider_stats[provider_npi]
     else:
-        prov = DEFAULT_PROVIDER_STATS.copy()
+        try:
+            prov = provider_stats[int(provider_npi)]
+        except (KeyError, ValueError):
+            prov = DEFAULT_PROVIDER_STATS.copy()
 
     # Provider volume
     features['provider_volume'] = float(prov['provider_volume'])

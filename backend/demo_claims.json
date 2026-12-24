@@ -1,0 +1,84 @@
+{
+  "demo_claims": [
+    {
+      "id": "DEMO_LEGIT_001",
+      "scenario": "Legitimate Claim",
+      "description": "Standard office visit from a high-volume, low-risk provider. Expected: LEGITIMATE, LOW risk.",
+      "claim": {
+        "claim_id": "DEMO_LEGIT_001",
+        "provider_npi": "1026224160",
+        "specialty": "Internal Medicine",
+        "procedure_code": "99213",
+        "diagnosis_code": "Z00.00",
+        "claim_amount": 142.00,
+        "date_of_service": "2024-06-17",
+        "patient_id": "PAT_DEMO_001",
+        "patient_age": 45,
+        "patient_gender": "M"
+      },
+      "expected": {
+        "prediction": "LEGITIMATE",
+        "risk_level": "LOW",
+        "fraud_probability_max": 0.1,
+        "flags": []
+      }
+    },
+    {
+      "id": "DEMO_FRAUD_002",
+      "scenario": "Upcoding Fraud",
+      "description": "High E&M code with elevated amount from a known high-risk (low-volume) provider. Expected: FRAUD, HIGH risk.",
+      "claim": {
+        "claim_id": "DEMO_FRAUD_002",
+        "provider_npi": "1063407935",
+        "specialty": "Internal Medicine",
+        "procedure_code": "99215",
+        "diagnosis_code": "J06.9",
+        "claim_amount": 245.00,
+        "date_of_service": "2024-06-17",
+        "patient_id": "PAT_DEMO_002",
+        "patient_age": 62,
+        "patient_gender": "F"
+      },
+      "expected": {
+        "prediction": "FRAUD",
+        "risk_level": "HIGH",
+        "fraud_probability_min": 0.9,
+        "flags_must_include": ["HIGH_EM_CODE", "HIGH_RISK_PROVIDER"]
+      }
+    },
+    {
+      "id": "DEMO_PHANTOM_003",
+      "scenario": "Phantom Billing",
+      "description": "Weekend service date — a common phantom billing indicator. Same high-risk provider as DEMO_FRAUD_002. Expected: FRAUD, HIGH risk.",
+      "claim": {
+        "claim_id": "DEMO_PHANTOM_003",
+        "provider_npi": "1063407935",
+        "specialty": "Internal Medicine",
+        "procedure_code": "99214",
+        "diagnosis_code": "M54.5",
+        "claim_amount": 180.00,
+        "date_of_service": "2024-06-16",
+        "patient_id": "PAT_DEMO_003",
+        "patient_age": 38,
+        "patient_gender": "F"
+      },
+      "expected": {
+        "prediction": "FRAUD",
+        "risk_level": "HIGH",
+        "fraud_probability_min": 0.9,
+        "flags_must_include": ["WEEKEND_SERVICE", "HIGH_RISK_PROVIDER"]
+      }
+    }
+  ],
+  "metadata": {
+    "created": "2024-06-17",
+    "purpose": "Live frontend demo — verified against backend API",
+    "api_version": "v1",
+    "notes": [
+      "NPI 1026224160: high-volume Internal Medicine provider (legit)",
+      "NPI 1063407935: low-volume provider with high fraud rate (fraud)",
+      "Procedure 99215 is highest-level E&M code — triggers HIGH_EM_CODE flag",
+      "2024-06-16 is a Sunday — triggers WEEKEND_SERVICE flag"
+    ]
+  }
+}

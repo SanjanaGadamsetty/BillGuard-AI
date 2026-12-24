@@ -4,10 +4,13 @@ Healthcare Billing Fraud Detection API
 """
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, ValidationError
 from typing import List, Optional
 from datetime import datetime, timedelta
+import time
 import uvicorn
 import random
 import logging
@@ -266,60 +269,69 @@ app.add_middleware(
 # CUSTOM EXCEPTION HANDLERS
 # ============================================================================
 
+@app.exception_handler(RequestValidationError)
+async def request_validation_handler(request: Request, exc: RequestValidationError):
+    """
+    Handles FastAPI request body / query param validation errors.
+    Returns one entry per failing field in the format the task specifies.
+    """
+    errors = []
+    for error in exc.errors():
+        # loc is e.g. ("body", "claim_amount") — take the last segment as the field name
+        field = error["loc"][-1] if error["loc"] else "unknown"
+        errors.append({
+            "detail": error["msg"],
+            "field": field,
+            "value": error.get("input"),
+        })
+    logger.error(f"Request validation error: {errors}")
+    return JSONResponse(status_code=422, content={"errors": errors})
+
+
 @app.exception_handler(ValidationError)
 async def validation_exception_handler(request: Request, exc: ValidationError):
     """
-    Custom handler for Pydantic validation errors
-    Returns detailed error messages for each field
+    Handles Pydantic ValidationError raised manually in application code.
     """
-    errors = exc.errors()
-    formatted_errors = []
-
-    for error in errors:
-        field = '.'.join(str(x) for x in error['loc'])
-        formatted_errors.append({
+    errors = []
+    for error in exc.errors():
+        field = ".".join(str(x) for x in error["loc"])
+        errors.append({
+            "detail": error["msg"],
             "field": field,
-            "message": error['msg'],
-            "type": error['type']
+            "value": error.get("input"),
         })
-
-    logger.error(f"Validation error: {formatted_errors}")
-
-    return HTTPException(
+    logger.error(f"Validation error: {errors}")
+    return JSONResponse(
         status_code=400,
-        detail={
-            "error": "Validation Error",
-            "message": "Invalid input data provided",
-            "errors": formatted_errors
-        }
+        content={"error": "Validation Error", "errors": errors},
     )
+
 
 @app.exception_handler(ValueError)
 async def value_error_handler(request: Request, exc: ValueError):
     """
-    Custom handler for ValueError exceptions
+    Handles ValueError raised in application code.
     """
     logger.error(f"ValueError: {str(exc)}")
-    return HTTPException(
+    return JSONResponse(
         status_code=400,
-        detail={
-            "error": "Invalid Value",
-            "message": str(exc)
-        }
+        content={"error": "Invalid Value", "detail": str(exc)},
     )
+
 
 @app.exception_handler(Exception)
 async def general_exception_handler(request: Request, exc: Exception):
     """
-    Catch-all handler for unexpected errors
+    Catch-all handler for unexpected errors — never leaks internal details.
     """
     logger.error(f"Unexpected error: {str(exc)}", exc_info=True)
-    return HTTPException(
+    return JSONResponse(
         status_code=500,
-        detail={
+        content={
             "error": "Internal Server Error",
-            "message": "An unexpected error occurred. Please try again later."
-        }
+            "detail": "An unexpected error occurred. Please try again later.",
+        },
     )
 
 # ============================================================================
@@ -376,12 +388,22 @@ async def startup_event():
         logger.info(f"[OK] Specialty statistics loaded ({len(specialty_stats)} specialties)")
 
         models_loaded = True
+
+        # Mirror to app.state so endpoints can access models without globals
+        app.state.xgb_model = xgb_model
+        app.state.isolation_forest = isolation_forest
+        app.state.feature_names = feature_names
+        app.state.provider_stats = provider_stats
+        app.state.specialty_stats = specialty_stats
+        app.state.models_loaded = True
+
         logger.info("[SUCCESS] All models loaded successfully")
 
     except Exception as e:
         logger.error(f"[ERROR] Failed to load models: {str(e)}")
         logger.warning("API will run but predictions will fail")
         models_loaded = False
+        app.state.models_loaded = False
 
     logger.info("=" * 70)
 
@@ -403,9 +425,9 @@ def root():
         "docs": "/docs",
         "endpoints": {
             "health": "/",
-            "predict": "/api/v1/predict (coming in Task 2.6)",
-            "dashboard": "/api/v1/dashboard/stats (coming in Task 2.7)",
-            "provider": "/api/v1/providers/{npi}/profile (coming in Task 2.8)"
+            "predict": "/api/v1/predict",
+            "dashboard": "/api/v1/dashboard/stats",
+            "models_status": "/api/v1/models/status"
         }
     }
 
@@ -419,6 +441,24 @@ def health_check():
         "backend": "running",
         "models_loaded": models_loaded,
         "api_version": "1.0.0"
+    }
+
+@app.get("/api/v1/models/status")
+def models_status():
+    """
+    Report load status of every model artifact.
+    """
+    return {
+        "models_loaded": models_loaded,
+        "models": {
+            "xgboost": "loaded" if xgb_model is not None else "not_loaded",
+            "isolation_forest": "loaded" if isolation_forest is not None else "not_loaded",
+            "feature_names": "loaded" if feature_names is not None else "not_loaded",
+            "provider_stats": "loaded" if provider_stats is not None else "not_loaded",
+            "specialty_stats": "loaded" if specialty_stats is not None else "not_loaded",
+        },
+        "feature_count": len(feature_names) if feature_names is not None else 0,
+        "provider_count": len(provider_stats) if provider_stats is not None else 0,
     }
 
 # ============================================================================
@@ -577,6 +617,7 @@ async def predict_fraud(claim: ClaimData):
         HTTPException 503: If models not loaded
         HTTPException 500: If prediction fails
     """
+    start_time = time.time()
     logger.info(f"Received prediction request for claim {claim.claim_id}")
 
     # Check if models are loaded
@@ -604,15 +645,18 @@ async def predict_fraud(claim: ClaimData):
         )
         logger.debug(f"Engineered {len(features_dict)} features")
 
-        # STEP 3: Convert to DataFrame with correct feature order
-        X = pd.DataFrame([features_dict])[feature_names]
-
-        # Validate feature count
-        if X.shape[1] != len(feature_names):
+        # STEP 3: Build feature array in the exact order the model expects.
+        # Construct the row directly from the dict using feature_names as the
+        # key order — avoids creating a full-column DataFrame then reordering it.
+        if len(features_dict) != len(feature_names):
             raise ValueError(
                 f"Feature count mismatch: expected {len(feature_names)}, "
-                f"got {X.shape[1]}"
+                f"got {len(features_dict)}"
             )
+        X = pd.DataFrame(
+            [[features_dict[f] for f in feature_names]],
+            columns=feature_names,
+        )
 
         # STEP 4: Make prediction with XGBoost
         prediction_binary = xgb_model.predict(X)[0]
@@ -660,13 +704,17 @@ async def predict_fraud(claim: ClaimData):
             }
         )
 
-        logger.info(f"Successfully predicted {claim.claim_id}: "
-                   f"{prediction} ({risk_level} risk)")
+        duration_ms = (time.time() - start_time) * 1000
+        logger.info(
+            f"Successfully predicted {claim.claim_id}: "
+            f"{prediction} ({risk_level} risk) in {duration_ms:.2f}ms"
+        )
 
         return response
 
     except ValueError as e:
-        logger.error(f"Validation error in prediction: {str(e)}")
+        duration_ms = (time.time() - start_time) * 1000
+        logger.error(f"Validation error in prediction after {duration_ms:.2f}ms: {str(e)}")
         raise HTTPException(
             status_code=400,
             detail={
@@ -676,7 +724,11 @@ async def predict_fraud(claim: ClaimData):
         )
 
     except Exception as e:
-        logger.error(f"Prediction failed for {claim.claim_id}: {str(e)}", exc_info=True)
+        duration_ms = (time.time() - start_time) * 1000
+        logger.error(
+            f"Prediction failed for {claim.claim_id} after {duration_ms:.2f}ms: {str(e)}",
+            exc_info=True,
+        )
         raise HTTPException(
             status_code=500,
             detail={

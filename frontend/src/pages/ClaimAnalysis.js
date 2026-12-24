@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   Typography,
   Box,
@@ -21,69 +21,54 @@ import {
 import { InfoOutlined } from '@mui/icons-material';
 import { predictFraud } from '../services/api';
 
+const getRiskColor = (riskLevel) => {
+  switch (riskLevel) {
+    case 'HIGH': return '#f44336';
+    case 'MEDIUM': return '#ff9800';
+    case 'LOW': return '#4caf50';
+    default: return '#757575';
+  }
+};
+
+const specialties = [
+  'Family Practice',
+  'Internal Medicine',
+  'Cardiology',
+  'Orthopedic Surgery',
+  'General Surgery',
+  'Pediatrics',
+  'Dermatology',
+  'Psychiatry'
+];
+
+const INITIAL_FORM = {
+  claim_id: '',
+  provider_npi: '',
+  specialty: 'Family Practice',
+  procedure_code: '',
+  diagnosis_code: '',
+  claim_amount: '',
+  date_of_service: '',
+  patient_id: '',
+  patient_age: '',
+  patient_gender: 'M'
+};
+
 function ClaimAnalysis() {
-  const [formData, setFormData] = useState({
-    claim_id: '',
-    provider_npi: '',
-    specialty: 'Family Practice',
-    procedure_code: '',
-    diagnosis_code: '',
-    claim_amount: '',
-    date_of_service: '',
-    patient_id: '',
-    patient_age: '',
-    patient_gender: 'M'
-  });
+  const [formData, setFormData] = useState(INITIAL_FORM);
 
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [validationErrors, setValidationErrors] = useState({});
 
-  // Helper function to get risk color
-  const getRiskColor = (riskLevel) => {
-    switch (riskLevel) {
-      case 'HIGH':
-        return '#f44336';
-      case 'MEDIUM':
-        return '#ff9800';
-      case 'LOW':
-        return '#4caf50';
-      default:
-        return '#757575';
-    }
-  };
-
-  // Specialty options
-  const specialties = [
-    'Family Practice',
-    'Internal Medicine',
-    'Cardiology',
-    'Orthopedic Surgery',
-    'General Surgery',
-    'Pediatrics',
-    'Dermatology',
-    'Psychiatry'
-  ];
-
-  // Handle input changes
-  const handleChange = (e) => {
+  const handleChange = useCallback((e) => {
     const { name, value } = e.target;
-    setFormData({
-      ...formData,
-      [name]: value
-    });
-    // Clear validation error for this field
-    if (validationErrors[name]) {
-      setValidationErrors({
-        ...validationErrors,
-        [name]: null
-      });
-    }
-  };
+    setFormData(prev => ({ ...prev, [name]: value }));
+    setValidationErrors(prev => prev[name] ? { ...prev, [name]: null } : prev);
+  }, []);
 
-  // Validate form
-  const validateForm = () => {
+  const validateForm = useCallback(() => {
     const errors = {};
 
     // Required fields
@@ -139,74 +124,63 @@ function ClaimAnalysis() {
 
     setValidationErrors(errors);
     return Object.keys(errors).length === 0;
-  };
+  }, [formData]);
 
-  // Handle form submission
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const submitClaim = useCallback(async () => {
     setError(null);
-
-    // Validate form
-    if (!validateForm()) {
-      return;
-    }
-
     setLoading(true);
-
     try {
-      // Convert numeric fields to proper types
       const claimData = {
         ...formData,
         claim_amount: parseFloat(formData.claim_amount),
-        patient_age: parseInt(formData.patient_age)
+        patient_age: parseInt(formData.patient_age),
       };
-
       const prediction = await predictFraud(claimData);
       setResult(prediction);
-      console.log('Prediction result:', prediction);
     } catch (err) {
-      console.error('Prediction error:', err);
-      setError(
-        err.response?.data?.detail ||
-        'Failed to analyze claim. Backend may not be running or endpoint not implemented yet.'
-      );
-      // For demo, show mock result
-      setResult({
-        claim_id: formData.claim_id,
-        prediction: 'FRAUD',
-        risk_level: 'HIGH',
-        fraud_probability: 0.87,
-        confidence_score: 0.92,
-        flags: ['HIGH_EM_CODE', 'WEEKEND_SERVICE', 'AMOUNT_DEVIATION'],
-        explanation: [
-          'High usage of 99215 code (75% vs 10% average)',
-          'Claim amount 2.1x higher than specialty average',
-          'Weekend service billing pattern'
-        ]
-      });
+      if (!err.response) {
+        if (err.code === 'ECONNABORTED') {
+          setError('Request timed out after 10 seconds. The server may be overloaded — please try again.');
+        } else {
+          setError('Unable to connect to server. Please ensure the backend is running: python backend/main.py');
+        }
+      } else if (err.response.status === 422) {
+        const errors = err.response.data?.errors;
+        if (errors && errors.length > 0) {
+          const messages = errors.map(e => `${e.field}: ${e.detail}`).join('; ');
+          setError(`Invalid input — ${messages}`);
+        } else {
+          setError('Invalid input data. Please check all fields and try again.');
+        }
+      } else if (err.response.status === 503) {
+        setError('ML models are not loaded. Please restart the backend server and wait for startup to complete.');
+      } else if (err.response.status >= 500) {
+        setError('Server error. Please try again or restart the backend server.');
+      } else {
+        const msg = err.response.data?.message || err.response.data?.detail;
+        setError(typeof msg === 'string' ? msg : 'Failed to analyze claim. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
-  };
+  }, [formData]);
 
-  // Reset form
-  const handleReset = () => {
-    setFormData({
-      claim_id: '',
-      provider_npi: '',
-      specialty: 'Family Practice',
-      procedure_code: '',
-      diagnosis_code: '',
-      claim_amount: '',
-      date_of_service: '',
-      patient_id: '',
-      patient_age: '',
-      patient_gender: 'M'
-    });
+  const handleSubmit = useCallback((e) => {
+    e.preventDefault();
+    if (!validateForm()) return;
+    submitClaim();
+  }, [validateForm, submitClaim]);
+
+  const handleRetry = useCallback(() => {
+    submitClaim();
+  }, [submitClaim]);
+
+  const handleReset = useCallback(() => {
+    setFormData(INITIAL_FORM);
     setResult(null);
     setError(null);
     setValidationErrors({});
-  };
+  }, []);
 
   return (
     <Box sx={{ mt: 4 }}>
@@ -432,7 +406,20 @@ function ClaimAnalysis() {
         {/* Right Side - Results */}
         <Grid item xs={12} md={6}>
           {error && (
-            <Alert severity="error" sx={{ mb: 2 }}>
+            <Alert
+              severity="error"
+              sx={{ mb: 2 }}
+              action={
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={handleRetry}
+                  disabled={loading}
+                >
+                  Retry
+                </Button>
+              }
+            >
               {error}
             </Alert>
           )}

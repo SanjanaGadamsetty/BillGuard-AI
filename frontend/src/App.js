@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
 import {
   AppBar,
@@ -6,13 +6,13 @@ import {
   Typography,
   Button,
   Container,
-  Box
+  Box,
+  CircularProgress
 } from '@mui/material';
 import { Dashboard as DashboardIcon, Assessment as AssessmentIcon } from '@mui/icons-material';
 
-// Import page components
-import Dashboard from './pages/Dashboard';
-import ClaimAnalysis from './pages/ClaimAnalysis';
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const ClaimAnalysis = lazy(() => import('./pages/ClaimAnalysis'));
 
 function App() {
   return (
@@ -53,16 +53,16 @@ function App() {
 
       {/* Main Content Area */}
       <Container maxWidth="lg" sx={{ mt: 4, mb: 4 }}>
-        <Routes>
-          {/* Dashboard Route */}
-          <Route path="/" element={<Dashboard />} />
-
-          {/* Claim Analysis Route */}
-          <Route path="/claim" element={<ClaimAnalysis />} />
-
-          {/* Provider Profile Route (Optional - for Task 3.9) */}
-          {/* <Route path="/provider/:npi" element={<ProviderProfile />} /> */}
-        </Routes>
+        <Suspense fallback={
+          <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}>
+            <CircularProgress size={60} />
+          </Box>
+        }>
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/claim" element={<ClaimAnalysis />} />
+          </Routes>
+        </Suspense>
       </Container>
 
       {/* Footer */}

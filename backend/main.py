@@ -7,8 +7,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 from typing import List
-from datetime import datetime
+from datetime import datetime, timedelta
 import uvicorn
+import random
 
 # ============================================================================
 # PYDANTIC MODELS FOR REQUEST/RESPONSE VALIDATION
@@ -241,6 +242,114 @@ def health_check():
         "models_loaded": False,  # Will be True after Task 2.2
         "api_version": "1.0.0"
     }
+
+# ============================================================================
+# API ENDPOINTS
+# ============================================================================
+
+@app.get("/api/v1/dashboard/stats")
+async def get_dashboard_stats(period: str = "today"):
+    """
+    Get dashboard statistics for fraud detection
+
+    Args:
+        period: Time period for stats ("today", "week", "month")
+
+    Returns:
+        Dashboard statistics including fraud counts, savings, and trends
+
+    Note: Currently returns mocked data for hackathon demo.
+          Will be connected to real data after model training.
+    """
+    # Validate period parameter
+    if period not in ["today", "week", "month"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid period. Must be 'today', 'week', or 'month'"
+        )
+
+    # Period multipliers for scaling data
+    multipliers = {
+        "today": 1,
+        "week": 7,
+        "month": 30
+    }
+    multiplier = multipliers[period]
+
+    # Base values (for "today") with slight randomization for realism
+    base_total_claims = random.randint(1200, 1300)
+    base_fraud_rate = random.uniform(0.043, 0.048)  # 4.3% - 4.8%
+    base_fraud_detected = int(base_total_claims * base_fraud_rate)
+
+    # Split fraud into types (60% upcoding, 40% phantom as per data generation)
+    upcoding_detected = int(base_fraud_detected * 0.6)
+    phantom_detected = base_fraud_detected - upcoding_detected  # Ensure exact sum
+
+    # Calculate savings (assume avg fraud amount * detected cases)
+    avg_fraud_amount = random.uniform(230, 240)
+    savings = round(avg_fraud_amount * base_fraud_detected, 2)
+
+    # High-risk providers (providers with >10% fraud rate)
+    high_risk_providers = random.randint(10, 15)
+
+    # Scale all values by period multiplier
+    total_claims = base_total_claims * multiplier
+    fraud_detected = base_fraud_detected * multiplier
+    upcoding_detected = upcoding_detected * multiplier
+    phantom_detected = phantom_detected * multiplier
+    savings = round(savings * multiplier, 2)
+
+    # Generate trend data (last 5 days/weeks/months depending on period)
+    trends = []
+    today = datetime.now()
+
+    if period == "today":
+        # Last 5 hours for today
+        for i in range(5, 0, -1):
+            hour_time = (today - timedelta(hours=i)).strftime("%H:00")
+            fraud_count = random.randint(8, 15)
+            trends.append({
+                "time": hour_time,
+                "fraud_count": fraud_count
+            })
+    elif period == "week":
+        # Last 7 days for week
+        for i in range(6, -1, -1):
+            day_date = (today - timedelta(days=i)).strftime("%Y-%m-%d")
+            fraud_count = random.randint(45, 65)
+            trends.append({
+                "date": day_date,
+                "fraud_count": fraud_count
+            })
+    else:  # month
+        # Last 5 weeks for month
+        for i in range(4, -1, -1):
+            week_date = (today - timedelta(weeks=i)).strftime("%Y-%m-%d")
+            fraud_count = random.randint(300, 400)
+            trends.append({
+                "week": week_date,
+                "fraud_count": fraud_count
+            })
+
+    # Prepare response matching DashboardStats model
+    response = {
+        "total_claims": total_claims,
+        "fraud_detected": fraud_detected,
+        "estimated_savings": savings,
+        "fraud_rate": round(base_fraud_rate * 100, 2),  # Convert to percentage
+        "fraud_by_type": [
+            {"type": "Upcoding", "count": upcoding_detected},
+            {"type": "Phantom", "count": phantom_detected}
+        ],
+        # Additional metrics for detailed dashboard
+        "high_risk_providers": high_risk_providers,
+        "avg_fraud_amount": round(avg_fraud_amount, 2),
+        "period": period,
+        "trends": trends,
+        "last_updated": datetime.now().isoformat()
+    }
+
+    return response
 
 # ============================================================================
 # RUN SERVER

@@ -346,6 +346,9 @@ provider_stats = None
 specialty_stats = None
 models_loaded = False
 
+# In-memory store for recent predictions (resets on server restart)
+recent_claims_store = []
+
 # ============================================================================
 # STARTUP EVENT
 # ============================================================================
@@ -710,6 +713,23 @@ async def predict_fraud(claim: ClaimData):
             f"{prediction} ({risk_level} risk) in {duration_ms:.2f}ms"
         )
 
+        recent_claims_store.append({
+            "claim_id": claim.claim_id,
+            "provider_npi": claim.provider_npi,
+            "patient_id": claim.patient_id,
+            "procedure_code": claim.procedure_code,
+            "claim_amount": float(claim.claim_amount),
+            "date_of_service": claim.date_of_service,
+            "specialty": claim.specialty,
+            "prediction": prediction,
+            "risk_level": risk_level,
+            "fraud_probability": round(fraud_probability, 4),
+            "flags": flags,
+            "timestamp": datetime.now().isoformat(),
+        })
+        if len(recent_claims_store) > 50:
+            recent_claims_store.pop(0)
+
         return response
 
     except ValueError as e:
@@ -736,6 +756,35 @@ async def predict_fraud(claim: ClaimData):
                 "message": "Failed to generate fraud prediction. Please check your input data."
             }
         )
+
+
+# ============================================================================
+# CLAIMS & PROVIDERS ENDPOINTS
+# ============================================================================
+
+@app.get("/api/v1/claims/recent")
+def get_recent_claims(limit: int = 20):
+    """Return the most recent predictions (in-memory, resets on restart)."""
+    return {"claims": list(reversed(recent_claims_store[-limit:]))}
+
+
+@app.get("/api/v1/providers")
+def get_providers(limit: int = 50):
+    """Return top providers by fraud rate from loaded provider_stats."""
+    if not models_loaded or provider_stats is None:
+        raise HTTPException(503, detail={"message": "Models not loaded"})
+    rows = []
+    for npi, s in provider_stats.items():
+        rows.append({
+            "npi": str(npi),
+            "volume": int(s.get("provider_volume", 0)),
+            "fraud_rate": round(float(s.get("provider_fraud_rate", 0)), 4),
+            "avg_amount": round(float(s.get("provider_avg_amount", 0)), 2),
+            "rate_99215": round(float(s.get("provider_99215_rate", 0)), 4),
+            "weekend_rate": round(float(s.get("provider_weekend_rate", 0)), 4),
+        })
+    rows.sort(key=lambda x: x["fraud_rate"], reverse=True)
+    return {"providers": rows[:limit]}
 
 
 # ============================================================================

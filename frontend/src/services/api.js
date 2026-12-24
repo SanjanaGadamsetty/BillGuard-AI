@@ -15,6 +15,21 @@ export const getDashboardStats = async (period = 'today') => {
   return response.data;
 };
 
+export const getModelsStatus = async () => {
+  const response = await apiClient.get('/api/v1/models/status');
+  return response.data;
+};
+
+export const getRecentClaims = async (limit = 20) => {
+  const response = await apiClient.get('/api/v1/claims/recent', { params: { limit } });
+  return response.data;
+};
+
+export const getProviders = async (limit = 50) => {
+  const response = await apiClient.get('/api/v1/providers', { params: { limit } });
+  return response.data;
+};
+
 export const getProviderProfile = async (npi) => {
   const response = await apiClient.get(`/api/v1/providers/${npi}/profile`);
   return response.data;

@@ -74,13 +74,14 @@ function Sidebar({ open, onToggle }) {
         left: 0,
         bottom: 0,
         width: open ? 240 : 64,
-        bgcolor: '#142D4E',
+        bgcolor: '#FFFFFF',
         zIndex: 1200,
         transition: 'width 0.2s ease',
         overflowX: 'hidden',
         display: 'flex',
         flexDirection: 'column',
-        boxShadow: '2px 0 8px rgba(0,0,0,0.2)',
+        boxShadow: '2px 0 8px rgba(0,0,0,0.08)',
+        borderRight: '1px solid #E5EAF1',
       }}
     >
       {/* Brand */}
@@ -91,22 +92,22 @@ function Sidebar({ open, onToggle }) {
           px: 2,
           py: 1.5,
           minHeight: 64,
-          borderBottom: '1px solid rgba(255,255,255,0.1)',
+          borderBottom: '1px solid rgba(0,0,0,0.12)',
           gap: 1.5,
         }}
       >
-        <ShieldIcon sx={{ color: '#4B91E2', fontSize: 26, flexShrink: 0 }} />
+        <ShieldIcon sx={{ color: '#2878D0', fontSize: 26, flexShrink: 0 }} />
         {open && (
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography
               variant="subtitle1"
               fontWeight={700}
               noWrap
-              sx={{ color: 'white', lineHeight: 1.2 }}
+              sx={{ color: 'black', lineHeight: 1.2 }}
             >
               BillGuard AI
             </Typography>
-            <Typography variant="caption" noWrap sx={{ color: 'rgba(255,255,255,0.5)' }}>
+            <Typography variant="caption" noWrap sx={{ color: 'rgba(0,0,0,0.5)' }}>
               Fraud Intelligence
             </Typography>
           </Box>
@@ -115,9 +116,9 @@ function Sidebar({ open, onToggle }) {
           onClick={onToggle}
           size="small"
           sx={{
-            color: 'rgba(255,255,255,0.6)',
+            color: 'rgba(0,0,0,0.5)',
             ml: open ? 0 : 'auto',
-            '&:hover': { color: 'white', bgcolor: 'rgba(255,255,255,0.1)' },
+            '&:hover': { color: 'black', bgcolor: 'rgba(0,0,0,0.08)' },
           }}
         >
           {open ? <ChevronLeftIcon fontSize="small" /> : <ChevronRightIcon fontSize="small" />}
@@ -135,7 +136,7 @@ function Sidebar({ open, onToggle }) {
                   pt: 1.5,
                   pb: 0.5,
                   display: 'block',
-                  color: 'rgba(255,255,255,0.4)',
+                  color: 'rgba(0,0,0,0.4)',
                   fontSize: '0.65rem',
                   fontWeight: 700,
                   letterSpacing: '0.1em',
@@ -157,12 +158,12 @@ function Sidebar({ open, onToggle }) {
                       mb: 0.25,
                       borderRadius: 1.5,
                       minHeight: 38,
-                      bgcolor: active ? 'rgba(40,120,208,0.25)' : 'transparent',
-                      borderLeft: active ? '3px solid #4B91E2' : '3px solid transparent',
+                      bgcolor: active ? 'rgba(40,120,208,0.15)' : 'transparent',
+                      borderLeft: active ? '3px solid #2878D0' : '3px solid transparent',
                       '&:hover': {
                         bgcolor: active
-                          ? 'rgba(40,120,208,0.35)'
-                          : 'rgba(255,255,255,0.07)',
+                          ? 'rgba(40,120,208,0.2)'
+                          : 'rgba(0,0,0,0.05)',
                       },
                       px: open ? 1.5 : 1,
                       justifyContent: open ? 'flex-start' : 'center',
@@ -170,7 +171,7 @@ function Sidebar({ open, onToggle }) {
                   >
                     <ListItemIcon
                       sx={{
-                        color: active ? '#4B91E2' : 'rgba(255,255,255,0.6)',
+                        color: active ? '#2878D0' : 'rgba(0,0,0,0.5)',
                         minWidth: open ? 34 : 'unset',
                         justifyContent: 'center',
                       }}
@@ -183,7 +184,7 @@ function Sidebar({ open, onToggle }) {
                         primaryTypographyProps={{
                           fontSize: '0.8125rem',
                           fontWeight: active ? 600 : 400,
-                          color: active ? 'white' : 'rgba(255,255,255,0.72)',
+                          color: active ? 'black' : 'rgba(0,0,0,0.72)',
                           noWrap: true,
                         }}
                       />

@@ -3,9 +3,165 @@ BillGuard AI - FastAPI Backend
 Healthcare Billing Fraud Detection API
 """
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field, field_validator
+from typing import List
+from datetime import datetime
 import uvicorn
+
+# ============================================================================
+# PYDANTIC MODELS FOR REQUEST/RESPONSE VALIDATION
+# ============================================================================
+
+class ClaimData(BaseModel):
+    """
+    Request model for claim fraud prediction
+    Validates all required claim fields with business logic constraints
+    """
+    claim_id: str = Field(..., description="Unique claim identifier")
+    provider_npi: str = Field(..., description="Provider National Provider Identifier")
+    specialty: str = Field(..., description="Provider specialty (e.g., 'Family Practice')")
+    procedure_code: str = Field(..., description="CPT/E&M code (e.g., '99213')")
+    diagnosis_code: str = Field(..., description="ICD-10 diagnosis code")
+    claim_amount: float = Field(..., gt=0, description="Claim amount in USD (must be > 0)")
+    date_of_service: str = Field(..., description="Service date in YYYY-MM-DD format")
+    patient_id: str = Field(..., description="Unique patient identifier")
+    patient_age: int = Field(..., ge=0, le=120, description="Patient age (0-120)")
+    patient_gender: str = Field(..., description="Patient gender: 'M' or 'F'")
+
+    @field_validator('patient_gender')
+    @classmethod
+    def validate_gender(cls, v: str) -> str:
+        """Validate patient gender is M or F"""
+        if v not in ['M', 'F']:
+            raise ValueError("patient_gender must be 'M' or 'F'")
+        return v
+
+    @field_validator('date_of_service')
+    @classmethod
+    def validate_date(cls, v: str) -> str:
+        """Validate date format and ensure it's a valid date"""
+        try:
+            datetime.strptime(v, '%Y-%m-%d')
+        except ValueError:
+            raise ValueError("date_of_service must be in YYYY-MM-DD format")
+        return v
+
+    @field_validator('claim_amount')
+    @classmethod
+    def validate_amount(cls, v: float) -> float:
+        """Additional validation for claim amount"""
+        if v <= 0:
+            raise ValueError("claim_amount must be greater than 0")
+        if v > 100000:  # Sanity check for extremely high amounts
+            raise ValueError("claim_amount exceeds reasonable limit ($100,000)")
+        return v
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "claim_id": "CLM123456",
+                "provider_npi": "1234567890",
+                "specialty": "Family Practice",
+                "procedure_code": "99213",
+                "diagnosis_code": "E11.9",
+                "claim_amount": 185.50,
+                "date_of_service": "2024-12-24",
+                "patient_id": "PAT987654",
+                "patient_age": 45,
+                "patient_gender": "M"
+            }
+        }
+
+
+class PredictionResponse(BaseModel):
+    """
+    Response model for fraud prediction
+    Contains prediction result, confidence, and explanation
+    """
+    claim_id: str = Field(..., description="Claim ID from request")
+    prediction: str = Field(..., description="FRAUD or LEGITIMATE")
+    risk_level: str = Field(..., description="HIGH, MEDIUM, or LOW")
+    fraud_probability: float = Field(..., ge=0.0, le=1.0, description="Fraud probability (0.0-1.0)")
+    confidence_score: float = Field(..., ge=0.0, le=1.0, description="Model confidence (0.0-1.0)")
+    flags: List[str] = Field(default_factory=list, description="Risk flags detected")
+    explanation: List[str] = Field(default_factory=list, description="Human-readable explanation")
+    layer_predictions: dict = Field(
+        default_factory=dict,
+        description="Individual predictions from each model layer"
+    )
+
+    @field_validator('prediction')
+    @classmethod
+    def validate_prediction(cls, v: str) -> str:
+        """Validate prediction value"""
+        if v not in ['FRAUD', 'LEGITIMATE']:
+            raise ValueError("prediction must be 'FRAUD' or 'LEGITIMATE'")
+        return v
+
+    @field_validator('risk_level')
+    @classmethod
+    def validate_risk_level(cls, v: str) -> str:
+        """Validate risk level"""
+        if v not in ['HIGH', 'MEDIUM', 'LOW']:
+            raise ValueError("risk_level must be 'HIGH', 'MEDIUM', or 'LOW'")
+        return v
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "claim_id": "CLM123456",
+                "prediction": "FRAUD",
+                "risk_level": "HIGH",
+                "fraud_probability": 0.87,
+                "confidence_score": 0.92,
+                "flags": [
+                    "HIGH_EM_CODE",
+                    "WEEKEND_SERVICE",
+                    "AMOUNT_DEVIATION"
+                ],
+                "explanation": [
+                    "High usage of 99215 code (75% vs 10% average)",
+                    "Claim amount 2.1x higher than specialty average",
+                    "Weekend service billing pattern"
+                ],
+                "layer_predictions": {
+                    "rules_engine": True,
+                    "isolation_forest": 0.65,
+                    "xgboost": 0.87
+                }
+            }
+        }
+
+
+class DashboardStats(BaseModel):
+    """
+    Response model for dashboard statistics
+    """
+    total_claims: int = Field(..., description="Total claims processed")
+    fraud_detected: int = Field(..., description="Number of fraudulent claims")
+    estimated_savings: float = Field(..., description="Estimated savings in USD")
+    fraud_rate: float = Field(..., description="Fraud rate percentage")
+    fraud_by_type: List[dict] = Field(
+        default_factory=list,
+        description="Fraud breakdown by type"
+    )
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "total_claims": 1247,
+                "fraud_detected": 56,
+                "estimated_savings": 423456.00,
+                "fraud_rate": 4.5,
+                "fraud_by_type": [
+                    {"type": "Upcoding", "count": 34},
+                    {"type": "Phantom", "count": 22}
+                ]
+            }
+        }
+
 
 # ============================================================================
 # INITIALIZE FASTAPI APP

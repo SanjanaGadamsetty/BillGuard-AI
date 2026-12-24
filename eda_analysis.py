@@ -160,7 +160,8 @@ fraud_99215_pct = fraud_em[99215]/fraud_em.sum()*100
 print(f"   - Legitimate claims: 99213 most common ({legit_em[99213]/legit_em.sum()*100:.1f}%)")
 print(f"   - Fraudulent claims: 99215 most common ({fraud_99215_pct:.1f}%)")
 print(f"   - UPCODING SIGNAL: Fraudsters use 99215 {fraud_99215_pct/legit_99215_pct:.1f}x more often")
-print(f"   - High 99215 providers (>50%) have elevated fraud rates")
+high_99215 = provider_df[provider_df['99215_rate'] > 0.2]['fraud_rate'].mean()
+print(f"   - Providers with >20% usage of 99215 avg fraud rate: {high_99215*100:.1f}%")
 print()
 
 plt.close()
@@ -322,7 +323,7 @@ print(f"   - Weekend fraud rate: {weekend_fraud_rate*100:.2f}%")
 print(f"   - PHANTOM SIGNAL: Weekend billing {weekend_fraud_rate/weekday_fraud_rate:.1f}x higher fraud rate")
 high_vol_fraud = volume_fraud_df['fraud_rate'].mean()
 print(f"   - High-volume providers avg fraud rate: {high_vol_fraud*100:.1f}%")
-print(f"   - VOLUME SIGNAL: High volume correlates with higher fraud")
+print(f"   - Overall fraud rate, for comparison: {df['is_fraud'].mean()*100:.1f}%")
 print()
 
 plt.close()
@@ -336,7 +337,7 @@ print("[6/6] Creating Feature Correlation Heatmap...")
 # Create numerical features for correlation
 df_corr = df.copy()
 df_corr['em_level'] = df_corr['procedure_code'].map({
-    '99212': 2, '99213': 3, '99214': 4, '99215': 5
+    99212: 2, 99213: 3, 99214: 4, 99215: 5
 }).fillna(0)
 df_corr['is_weekend'] = df_corr['is_weekend'].astype(int)
 
@@ -403,7 +404,7 @@ def print_summary_statistics(df):
     print(f"   Gender Split: {sum(df['patient_gender']=='M')/len(df)*100:.1f}% M, {sum(df['patient_gender']=='F')/len(df)*100:.1f}% F")
 
     print(f"\n[STATS] E&M CODE DISTRIBUTION:")
-    for code in ['99212', '99213', '99214', '99215']:
+    for code in [99212, 99213, 99214, 99215]:
         legit_pct = sum((df['procedure_code']==code) & (df['is_fraud']==0)) / sum(df['is_fraud']==0) * 100
         fraud_pct = sum((df['procedure_code']==code) & (df['is_fraud']==1)) / sum(df['is_fraud']==1) * 100
         print(f"   {code}: Legit {legit_pct:5.1f}% | Fraud {fraud_pct:5.1f}%")

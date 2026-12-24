@@ -6,29 +6,53 @@ Healthcare Billing Fraud Detection API
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
-from typing import List
+from typing import Any, Dict, List
+from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
+import pickle
 import uvicorn
 
 # ============================================================================
 # PYDANTIC MODELS FOR REQUEST/RESPONSE VALIDATION
 # ============================================================================
 
+# Specialties the training data covers (keep in sync with generate_data.py)
+SPECIALTIES = [
+    "Family Practice",
+    "Internal Medicine",
+    "Cardiology",
+    "Orthopedic Surgery",
+    "Pediatrics",
+    "Emergency Medicine",
+    "Dermatology",
+    "Psychiatry",
+]
+
+
 class ClaimData(BaseModel):
     """
     Request model for claim fraud prediction
     Validates all required claim fields with business logic constraints
     """
-    claim_id: str = Field(..., description="Unique claim identifier")
-    provider_npi: str = Field(..., description="Provider National Provider Identifier")
+    claim_id: str = Field(..., min_length=1, description="Unique claim identifier")
+    provider_npi: str = Field(..., pattern=r"^[0-9]{10}$", description="Provider National Provider Identifier (10 digits)")
     specialty: str = Field(..., description="Provider specialty (e.g., 'Family Practice')")
-    procedure_code: str = Field(..., description="CPT/E&M code (e.g., '99213')")
-    diagnosis_code: str = Field(..., description="ICD-10 diagnosis code")
+    procedure_code: str = Field(..., pattern=r"^[0-9]{4}[0-9A-Z]$", description="CPT/E&M code (e.g., '99213')")
+    diagnosis_code: str = Field(..., pattern=r"^[A-Z][0-9][0-9A-Z](\.[0-9A-Z]{1,4})?$", description="ICD-10 diagnosis code")
     claim_amount: float = Field(..., gt=0, description="Claim amount in USD (must be > 0)")
     date_of_service: str = Field(..., description="Service date in YYYY-MM-DD format")
-    patient_id: str = Field(..., description="Unique patient identifier")
+    patient_id: str = Field(..., min_length=1, description="Unique patient identifier")
     patient_age: int = Field(..., ge=0, le=120, description="Patient age (0-120)")
     patient_gender: str = Field(..., description="Patient gender: 'M' or 'F'")
+
+    @field_validator('specialty')
+    @classmethod
+    def validate_specialty(cls, v: str) -> str:
+        """Validate specialty is one the models know about"""
+        if v not in SPECIALTIES:
+            raise ValueError(f"specialty must be one of: {', '.join(SPECIALTIES)}")
+        return v
 
     @field_validator('patient_gender')
     @classmethod
@@ -43,9 +67,11 @@ class ClaimData(BaseModel):
     def validate_date(cls, v: str) -> str:
         """Validate date format and ensure it's a valid date"""
         try:
-            datetime.strptime(v, '%Y-%m-%d')
+            service_date = datetime.strptime(v, '%Y-%m-%d')
         except ValueError:
             raise ValueError("date_of_service must be in YYYY-MM-DD format")
+        if service_date > datetime.now():
+            raise ValueError("date_of_service cannot be in the future")
         return v
 
     @field_validator('claim_amount')
@@ -164,6 +190,46 @@ class DashboardStats(BaseModel):
 
 
 # ============================================================================
+# MODEL LOADING
+# ============================================================================
+
+# backend/models is a local link to ../models and is not in git, so fall back
+# to the real folder on machines where the link has not been created.
+BACKEND_DIR = Path(__file__).resolve().parent
+MODELS_DIR = BACKEND_DIR / "models"
+if not MODELS_DIR.is_dir():
+    MODELS_DIR = BACKEND_DIR.parent / "models"
+
+# Every models/*.pkl file, keyed by file name without the extension,
+# e.g. artifacts["provider_stats"]
+artifacts: Dict[str, Any] = {}
+
+
+def load_artifacts() -> None:
+    """Load every pickle in MODELS_DIR. Unpickling runs code: trusted files only."""
+    artifacts.clear()
+    for path in sorted(MODELS_DIR.glob("*.pkl")):
+        try:
+            with open(path, "rb") as f:
+                artifacts[path.stem] = pickle.load(f)
+            print(f"[OK] Loaded {path.name}")
+        except Exception as e:
+            print(f"[FAIL] Could not load {path.name}: {e}")
+
+
+def has_trained_model() -> bool:
+    """True if any loaded artifact can make predictions (not just lookup tables)."""
+    return any(hasattr(obj, "predict") for obj in artifacts.values())
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Load pickles before the server starts accepting requests."""
+    load_artifacts()
+    yield
+
+
+# ============================================================================
 # INITIALIZE FASTAPI APP
 # ============================================================================
 
@@ -172,7 +238,8 @@ app = FastAPI(
     description="Healthcare Billing Fraud Detection API using 3-layer ML approach",
     version="1.0.0",
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=lifespan
 )
 
 # ============================================================================
@@ -186,25 +253,6 @@ app.add_middleware(
     allow_methods=["*"],  # Allow all methods (GET, POST, etc.)
     allow_headers=["*"],  # Allow all headers
 )
-
-# ============================================================================
-# STARTUP EVENT (Will load models later)
-# ============================================================================
-
-@app.on_event("startup")
-async def startup_event():
-    """
-    Load ML models on startup
-    This will be implemented in Task 2.2
-    """
-    print("=" * 70)
-    print("BILLGUARD AI - BACKEND SERVER STARTING")
-    print("=" * 70)
-    print()
-    print("Status: Backend initialized successfully")
-    print("Note: Models will be loaded in Task 2.2")
-    print()
-    print("=" * 70)
 
 # ============================================================================
 # HEALTH CHECK ENDPOINT
@@ -238,7 +286,8 @@ def health_check():
     return {
         "status": "healthy",
         "backend": "running",
-        "models_loaded": False,  # Will be True after Task 2.2
+        "models_loaded": has_trained_model(),
+        "artifacts": sorted(artifacts),
         "api_version": "1.0.0"
     }
 

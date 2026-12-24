@@ -1,6 +1,6 @@
 """
 Feature Engineering Pipeline for Healthcare Billing Fraud Detection
-Creates 28 engineered features from raw claims data
+Creates 25 engineered features from raw claims data
 
 IMPORTANT: This script computes features from the full dataset.
 For backend API (single claim prediction), you'll need:
@@ -23,7 +23,8 @@ print("="*70)
 # STEP 1: LOAD DATA
 # ============================================================================
 print("\n[1/8] Loading data...")
-df = pd.read_csv('billing_fraud_claims.csv')
+# NPIs are identifiers, and the API receives them as text
+df = pd.read_csv('billing_fraud_claims.csv', dtype={'provider_npi': str})
 print(f"[OK] Loaded {len(df):,} claims")
 
 # Convert date_of_service to datetime
@@ -92,16 +93,15 @@ print(f"     - Holiday season rate: {df['is_holiday'].mean()*100:.1f}%")
 # ============================================================================
 print("\n[5/8] Creating provider-level features...")
 
-# Group by provider to compute aggregates
+# Group by provider to compute aggregates.
+# Never aggregate is_fraud here: it is the label, so it would leak the answer.
 provider_stats = df.groupby('provider_npi').agg({
     'claim_id': 'count',                    # provider_volume
-    'is_fraud': 'mean',                     # provider_fraud_rate
     'claim_amount': 'mean',                 # provider_avg_amount
     'patient_id': 'nunique',                # provider_patient_diversity
     'is_weekend': 'mean'                    # provider_weekend_rate
 }).rename(columns={
     'claim_id': 'provider_volume',
-    'is_fraud': 'provider_fraud_rate',
     'claim_amount': 'provider_avg_amount',
     'patient_id': 'provider_patient_diversity',
     'is_weekend': 'provider_weekend_rate'
@@ -111,6 +111,12 @@ provider_stats = df.groupby('provider_npi').agg({
 provider_99215_rate = df[df['is_em_code'] == 1].groupby('provider_npi')['is_99215'].mean()
 provider_stats['provider_99215_rate'] = provider_99215_rate
 provider_stats['provider_99215_rate'] = provider_stats['provider_99215_rate'].fillna(0)
+
+# Compute how many different E&M codes the provider uses
+provider_stats['provider_em_diversity'] = (
+    df[df['is_em_code'] == 1].groupby('provider_npi')['procedure_code'].nunique()
+)
+provider_stats['provider_em_diversity'] = provider_stats['provider_em_diversity'].fillna(0).astype(int)
 
 # Compute diversity ratio (unique patients / total claims)
 provider_stats['diversity_ratio'] = (
@@ -140,6 +146,9 @@ specialty_stats = df.groupby('specialty').agg({
     'claim_amount': 'mean'
 }).rename(columns={'claim_amount': 'specialty_avg_amount'})
 
+# specialty_code: Numerical encoding, saved with the stats so the API uses the same one
+specialty_stats['specialty_code'] = range(len(specialty_stats))
+
 # Merge specialty stats
 df = df.merge(
     specialty_stats,
@@ -150,10 +159,6 @@ df = df.merge(
 
 # amount_vs_specialty_avg: Ratio of claim amount to specialty average
 df['amount_vs_specialty_avg'] = df['claim_amount'] / df['specialty_avg_amount']
-
-# specialty_code: Numerical encoding of specialty
-specialty_mapping = {spec: i for i, spec in enumerate(df['specialty'].unique())}
-df['specialty_code'] = df['specialty'].map(specialty_mapping)
 
 print(f"[OK] Specialty features created for {len(specialty_stats)} specialties")
 print(f"     - Specialty avg amounts range: ${specialty_stats['specialty_avg_amount'].min():.2f} - ${specialty_stats['specialty_avg_amount'].max():.2f}")
@@ -215,11 +220,14 @@ df = df.fillna(0)
 print("[OK] Data cleaned")
 
 # ============================================================================
-# STEP 10: SELECT FINAL FEATURES (28 total)
+# STEP 10: SELECT FINAL FEATURES (25 total)
 # ============================================================================
 print("\n[10/10] Selecting final feature set...")
 
-# Define the 28 feature columns in order
+# amount_vs_provider_avg: deviation from the provider's norm
+df['amount_vs_provider_avg'] = df['claim_amount'] / df['provider_avg_amount']
+
+# Define the 25 feature columns in order
 feature_columns = [
     # Basic (2)
     'claim_amount',
@@ -239,12 +247,13 @@ feature_columns = [
 
     # Provider Features (8)
     'provider_volume',
-    'provider_fraud_rate',
     'provider_avg_amount',
     'provider_99215_rate',
     'provider_patient_diversity',
     'diversity_ratio',
     'provider_weekend_rate',
+    'provider_em_diversity',
+    'amount_vs_provider_avg',
 
     # Specialty Features (3)
     'specialty_avg_amount',
@@ -259,36 +268,6 @@ feature_columns = [
     'high_code_high_amount',
     'weekend_high_code'
 ]
-
-# Note: This gives us 25 features. Let me add 3 more as specified in requirements
-# Adding 3 more provider-based features for a total of 28
-
-# Additional features to reach 28 total
-print("\n[ADJUSTMENT] Adding 3 more features to reach 28 total...")
-
-# Feature 26: amount_vs_provider_avg (deviation from provider's norm)
-df['amount_vs_provider_avg'] = df['claim_amount'] / df['provider_avg_amount']
-df['amount_vs_provider_avg'] = df['amount_vs_provider_avg'].replace([np.inf, -np.inf], 0).fillna(0)
-
-# Feature 27: provider_em_diversity (how many different E&M codes provider uses)
-provider_em_diversity = df[df['is_em_code'] == 1].groupby('provider_npi')['procedure_code'].nunique()
-df = df.merge(
-    provider_em_diversity.rename('provider_em_diversity'),
-    left_on='provider_npi',
-    right_index=True,
-    how='left'
-)
-df['provider_em_diversity'] = df['provider_em_diversity'].fillna(0)
-
-# Feature 28: high_risk_provider (binary: provider_fraud_rate > 0.1)
-df['high_risk_provider'] = (df['provider_fraud_rate'] > 0.1).astype(int)
-
-# Update feature_columns list
-feature_columns.extend([
-    'amount_vs_provider_avg',
-    'provider_em_diversity',
-    'high_risk_provider'
-])
 
 print(f"[OK] Final feature count: {len(feature_columns)}")
 
@@ -340,11 +319,11 @@ print("\nFEATURE BREAKDOWN:")
 print("  - Basic features: 2")
 print("  - E&M code features: 4")
 print("  - Temporal features: 4")
-print("  - Provider features: 11")
+print("  - Provider features: 8")
 print("  - Specialty features: 3")
 print("  - Patient features: 2")
 print("  - Interaction features: 2")
-print("  Total: 28 features")
+print("  Total: 25 features")
 
 print(f"\nFEATURE STATISTICS:")
 print("-" * 70)
@@ -379,7 +358,7 @@ print("\n" + "="*70)
 print("[SUCCESS] FEATURE ENGINEERING COMPLETE")
 print("="*70)
 print("\nOUTPUT FILES:")
-print("  1. data/features_engineered.csv - Engineered features (100,000 x 28)")
+print("  1. data/features_engineered.csv - Engineered features (100,000 x 25)")
 print("  2. data/labels.csv - Fraud labels (100,000 x 1)")
 print("  3. models/feature_names.pkl - Feature names list (for API)")
 print("  4. models/provider_stats.pkl - Provider lookup table (for API)")

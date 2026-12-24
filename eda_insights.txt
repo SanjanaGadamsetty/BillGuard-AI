@@ -14,7 +14,10 @@ Fraudulent: 5,000 (5.0%)
 
 Date Range: 2024-01-01 to 2024-12-31
 Unique Providers: 650
-Unique Patients: 94,733
+Unique Patients: 63,701
+
+NOTE: Fraudulent providers (150 of 650) also submit legitimate claims, so no
+provider is 100% fraud. Figures below come from the regenerated dataset.
 
 
 ================================================================================
@@ -23,23 +26,24 @@ Unique Patients: 94,733
 
 PATTERN 1: E&M Code 99215 Overuse
 ----------------------------------
-- Legitimate providers: 99213 most common (49.9% of E&M codes)
-- Fraudulent providers: 99215 most common (55.7% of E&M codes)
-- KEY SIGNAL: Fraudsters use 99215 code 5.5x MORE often than legitimate providers
+- Legitimate claims: 99213 most common (49.8% of E&M codes)
+- Fraudulent claims: 99215 most common (54.6% of E&M codes)
+- KEY SIGNAL: Fraudulent claims use 99215 5.4x MORE often than legitimate claims
 - Interpretation: 99215 is the highest-paid office visit code. Upcoding fraud
   involves billing 99215 (complex visit) when 99213 (routine visit) is justified.
 
 PATTERN 2: Elevated Claim Amounts
 ----------------------------------
-- Legitimate avg: $180.40
-- Fraudulent avg: $246.68
-- KEY SIGNAL: Fraud claims are 1.37x HIGHER on average
-- Amount Range: Fraudulent claims cluster in $200-$300 range vs $150-$200 for legit
+- Legitimate avg: $182.46
+- Fraudulent avg: $245.52
+- KEY SIGNAL: Fraud claims are 1.35x HIGHER on average
+- Amount Range: Middle 50% of fraudulent claims is $195-$294 vs $148-$210 for legit
 - Interpretation: Higher E&M codes = higher reimbursement = inflated amounts
 
 PATTERN 3: Provider-Level 99215 Usage Rate
 -------------------------------------------
-- Providers with >50% usage of 99215 show elevated fraud rates
+- Claims from providers with >20% usage of 99215: 22.3% fraud (vs 5% overall)
+- Upcoding providers have a median 99215 rate of 22% vs 10% for the rest
 - High 99215 usage is a red flag even when individual claims look normal
 - KEY SIGNAL: Provider billing patterns matter more than individual claim amounts
 
@@ -58,23 +62,23 @@ Create provider-level aggregated features:
 
 PATTERN 1: Weekend Service Billing
 -----------------------------------
-- Weekday fraud rate: 4.83%
-- Weekend fraud rate: 5.33%
-- KEY SIGNAL: Weekend billing shows 1.1x HIGHER fraud rate
+- Weekday fraud rate: 4.51%
+- Weekend fraud rate: 10.28%
+- KEY SIGNAL: Weekend billing shows 2.3x HIGHER fraud rate
 - Interpretation: Phantom billing often involves backdating services to weekends
   when fewer staff are present to verify service actually occurred.
 
 PATTERN 2: High-Volume Providers
 ---------------------------------
-- Providers with >300 claims/year show elevated fraud patterns
-- High volume may indicate billing for services never rendered
-- KEY SIGNAL: Unusually high patient throughput warrants investigation
+- Providers with >300 claims/year have a 4.9% fraud rate, same as overall (5.0%)
+- Volume on its own is NOT a fraud signal in this dataset
 
 PATTERN 3: Low Patient Diversity
 ---------------------------------
 - Phantom billing providers tend to have fewer unique patients
 - Same small patient pool billed repeatedly for fabricated services
-- KEY SIGNAL: High claims-per-patient ratio is suspicious
+- Median unique patients per claim: 0.55 for phantom providers vs 0.65 for others
+- KEY SIGNAL: High claims-per-patient ratio is suspicious (moderate signal)
 
 
 RECOMMENDATION FOR MODELING:
@@ -92,17 +96,17 @@ Create temporal and volume features:
 
 CORRELATION WITH FRAUD (is_fraud):
 -----------------------------------
-1. claim_amount:        +0.281 (MODERATE POSITIVE) ★★★
-2. patient_age:         +0.076 (WEAK POSITIVE)
-3. is_weekend:          +0.011 (WEAK POSITIVE)
-4. em_level:            +NaN (needs encoding)
+1. claim_amount:        +0.265 (MODERATE POSITIVE) ★★★
+2. em_level:            +0.237 (MODERATE POSITIVE)
+3. is_weekend:          +0.073 (WEAK POSITIVE)
+4. patient_age:         -0.005 (NO SIGNAL)
 
 INTERPRETATION:
 ---------------
-- claim_amount is the STRONGEST single predictor (0.281 correlation)
-- patient_age shows weak signal (older patients = slightly higher fraud)
-- is_weekend has minimal correlation (1.1x higher rate but weak correlation)
-- E&M code level needs proper encoding (currently categorical)
+- claim_amount is the STRONGEST single predictor (0.265 correlation)
+- patient_age shows no signal
+- is_weekend has weak correlation, but weekend claims are 2.3x more often fraud
+- E&M code level (encoded 2-5) is nearly as strong as claim_amount
 
 MULTI-FEATURE PATTERNS:
 -----------------------
@@ -181,7 +185,7 @@ DO NOT USE:
 FEATURE ENGINEERING PRIORITIES:
 --------------------------------
 
-MUST-HAVE FEATURES (28 total planned):
+CANDIDATE FEATURES (25 were built, see feature_engineering.py):
 1. Original features (9): claim_id, provider_npi, specialty, procedure_code,
    diagnosis_code, claim_amount, date_of_service, patient_age, patient_gender
 
@@ -192,11 +196,11 @@ MUST-HAVE FEATURES (28 total planned):
    - quarter (1-4)
    - day_of_year (1-365)
 
-3. Provider aggregates (7):
+3. Provider aggregates (6):
    - provider_claim_count (volume)
    - provider_avg_amount (average billing)
    - provider_99215_rate (upcoding signal)
-   - provider_fraud_rate (historical fraud %)
+   - NOT provider_fraud_rate: it is computed from the label and leaks the answer
    - provider_unique_patients (patient diversity)
    - provider_claims_per_patient (volume/diversity ratio)
    - provider_weekend_rate (% weekend billing)
@@ -215,10 +219,10 @@ MODEL ARCHITECTURE (3-LAYER ENSEMBLE):
 ---------------------------------------
 
 Layer 1: RULES ENGINE (High Precision, Narrow Coverage)
-  - Flag if provider_99215_rate > 0.6 AND claim_amount > $250
-  - Flag if is_weekend AND provider_weekend_rate > 0.6
-  - Flag if claim_amount > 2x specialty average
-  - Expected: 10-20% recall, 90%+ precision (catch obvious fraud)
+  - Flag if code is 99215 AND provider_99215_rate > 0.15 AND
+    claim_amount > 1.5x specialty average
+  - Measured on the full dataset: 41% recall, 90% precision
+  - Weekend rules are too imprecise to auto-flag (at most 64% precision)
 
 Layer 2: ISOLATION FOREST (Unsupervised Anomaly Detection)
   - Contamination = 0.05 (5% expected fraud)
@@ -227,7 +231,7 @@ Layer 2: ISOLATION FOREST (Unsupervised Anomaly Detection)
 
 Layer 3: XGBOOST CLASSIFIER (Supervised ML, Balanced Performance)
   - scale_pos_weight = 19 (class imbalance handling)
-  - Input features: ALL 28 engineered features
+  - Input features: ALL 25 engineered features
   - Hyperparameters: max_depth=6, n_estimators=200, learning_rate=0.1
   - Expected: 70-80% recall, 70-80% precision (best overall performance)
 
@@ -242,8 +246,8 @@ NEXT STEPS:
 -----------
 1. ✅ COMPLETE: EDA visualizations and insights (Task 1.3, 1.4)
 2. 🔄 TODO: Feature engineering script (Task 1.5)
-   - Create all 28 features
-   - Save to billing_fraud_features.csv
+   - Create all 25 features
+   - Save to data/features_engineered.csv
 3. 🔄 TODO: Train all 3 models (Task 1.6)
    - Rules engine: simple if/else logic
    - Isolation Forest: sklearn.ensemble.IsolationForest
@@ -261,9 +265,9 @@ CRITICAL INSIGHTS FOR BACKEND ENGINEER (Person 2):
 ================================================================================
 
 1. MODEL INPUT REQUIREMENTS:
-   - Expect 28 features (not raw 9 columns)
+   - Expect 25 features (not raw 9 columns)
    - Provider aggregates must be computed from historical data
-   - Use 80/20 train/test split with stratification
+   - Split train/test by provider_npi (GroupShuffleSplit) so test providers are unseen
 
 2. PREDICTION OUTPUT FORMAT:
    {

@@ -64,3 +64,6 @@ env/
 
 # OS
 Thumbs.db
+
+# Local link to ../models (see backend/main.py)
+backend/models

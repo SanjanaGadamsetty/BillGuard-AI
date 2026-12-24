@@ -54,8 +54,10 @@ export const getProviderProfile = async (npi) => {
   }
 };
 
-export default {
+const api = {
   predictFraud,
   getDashboardStats,
   getProviderProfile
 };
+
+export default api;

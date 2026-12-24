@@ -43,7 +43,7 @@ function Dashboard() {
       const data = await getDashboardStats('today');
       setStats(data);
     } catch (err) {
-      setError('Failed to load dashboard data. Backend may not be running.');
+      setError('Could not load live data from the backend. The figures below are sample data, not real results.');
       // Set mock data for development
       setStats({
         total_claims: 1247,
@@ -90,7 +90,7 @@ function Dashboard() {
       {/* KPI Cards */}
       <Grid container spacing={3} sx={{ mb: 4 }}>
         {/* Total Claims Card */}
-        <Grid item xs={12} md={3}>
+        <Grid size={{ xs: 12, md: 3 }}>
           <Card
             elevation={2}
             sx={{
@@ -117,7 +117,7 @@ function Dashboard() {
         </Grid>
 
         {/* Fraud Detected Card */}
-        <Grid item xs={12} md={3}>
+        <Grid size={{ xs: 12, md: 3 }}>
           <Card
             elevation={2}
             sx={{
@@ -149,7 +149,7 @@ function Dashboard() {
         </Grid>
 
         {/* Estimated Savings Card */}
-        <Grid item xs={12} md={3}>
+        <Grid size={{ xs: 12, md: 3 }}>
           <Card
             elevation={2}
             sx={{
@@ -181,7 +181,7 @@ function Dashboard() {
         </Grid>
 
         {/* Fraud Rate Card */}
-        <Grid item xs={12} md={3}>
+        <Grid size={{ xs: 12, md: 3 }}>
           <Card
             elevation={2}
             sx={{
@@ -210,7 +210,7 @@ function Dashboard() {
 
       {/* Bar Chart */}
       <Grid container spacing={3}>
-        <Grid item xs={12}>
+        <Grid size={12}>
           <Paper elevation={2} sx={{ p: 3 }}>
             <Typography variant="h5" gutterBottom sx={{ mb: 3 }}>
               Fraud Types Detected Today

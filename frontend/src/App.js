@@ -1,51 +1,93 @@
 import React from 'react';
-import { Typography, Container, Box } from '@mui/material';
+import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
+import {
+  AppBar,
+  Toolbar,
+  Typography,
+  Button,
+  Container,
+  Box
+} from '@mui/material';
+import { Dashboard as DashboardIcon, Assessment as AssessmentIcon } from '@mui/icons-material';
+
+// Import page components
+import Dashboard from './pages/Dashboard';
+import ClaimAnalysis from './pages/ClaimAnalysis';
 
 function App() {
   return (
-    <Container>
-      <Box sx={{ mt: 4, mb: 4 }}>
-        <Typography variant="h3" component="h1" gutterBottom>
-          🏥 BillGuard AI
-        </Typography>
-        <Typography variant="h5" color="text.secondary" gutterBottom>
-          Healthcare Billing Fraud Detection
-        </Typography>
-        <Typography variant="body1" sx={{ mt: 2 }}>
-          ✅ React App Running Successfully!
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-          Frontend setup complete - Ready for Task 3.3 (Routing)
-        </Typography>
+    <Router>
+      {/* Navigation Bar */}
+      <AppBar position="static">
+        <Toolbar>
+          {/* App Title */}
+          <Typography
+            variant="h6"
+            component="div"
+            sx={{ flexGrow: 1, fontWeight: 'bold' }}
+          >
+            🏥 BillGuard AI
+          </Typography>
 
-        <Box sx={{ mt: 3, p: 2, bgcolor: 'success.light', borderRadius: 1 }}>
-          <Typography variant="subtitle1">
-            <strong>Dependencies Installed:</strong>
-          </Typography>
-          <ul>
-            <li>✅ React</li>
-            <li>✅ Material-UI (@mui/material)</li>
-            <li>✅ Material Icons (@mui/icons-material)</li>
-            <li>✅ Recharts (data visualization)</li>
-            <li>✅ Axios (API calls)</li>
-            <li>✅ React Router (navigation)</li>
-          </ul>
-        </Box>
+          {/* Navigation Buttons */}
+          <Button
+            color="inherit"
+            component={Link}
+            to="/"
+            startIcon={<DashboardIcon />}
+            sx={{ mr: 2 }}
+          >
+            Dashboard
+          </Button>
 
-        <Box sx={{ mt: 3, p: 2, bgcolor: 'info.light', borderRadius: 1 }}>
-          <Typography variant="subtitle1">
-            <strong>Folder Structure:</strong>
+          <Button
+            color="inherit"
+            component={Link}
+            to="/claim"
+            startIcon={<AssessmentIcon />}
+          >
+            Analyze Claim
+          </Button>
+        </Toolbar>
+      </AppBar>
+
+      {/* Main Content Area */}
+      <Container maxWidth="lg" sx={{ mt: 4, mb: 4 }}>
+        <Routes>
+          {/* Dashboard Route */}
+          <Route path="/" element={<Dashboard />} />
+
+          {/* Claim Analysis Route */}
+          <Route path="/claim" element={<ClaimAnalysis />} />
+
+          {/* Provider Profile Route (Optional - for Task 3.9) */}
+          {/* <Route path="/provider/:npi" element={<ProviderProfile />} /> */}
+        </Routes>
+      </Container>
+
+      {/* Footer */}
+      <Box
+        component="footer"
+        sx={{
+          py: 3,
+          px: 2,
+          mt: 'auto',
+          backgroundColor: (theme) =>
+            theme.palette.mode === 'light'
+              ? theme.palette.grey[200]
+              : theme.palette.grey[800],
+        }}
+      >
+        <Container maxWidth="lg">
+          <Typography variant="body2" color="text.secondary" align="center">
+            BillGuard AI - Healthcare Billing Fraud Detection System
           </Typography>
-          <Typography variant="body2" component="pre" sx={{ fontFamily: 'monospace' }}>
-{`frontend/src/
-├── App.js           ✅ (you are here)
-├── pages/           ✅ (created)
-├── components/      ✅ (created)
-└── services/        ✅ (created)`}
+          <Typography variant="caption" color="text.secondary" align="center" display="block">
+            EXL × IIT Madras Shaastra 2027 Hackathon | Team: Skewed & Confused
           </Typography>
-        </Box>
+        </Container>
       </Box>
-    </Container>
+    </Router>
   );
 }
 

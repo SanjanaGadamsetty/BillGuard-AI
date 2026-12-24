@@ -1,0 +1,297 @@
+================================================================================
+EXPLORATORY DATA ANALYSIS INSIGHTS - BILLGUARD AI
+Healthcare Billing Fraud Detection System
+Team: Skewed & Confused | EXL x IIT Madras Shaastra 2027
+================================================================================
+
+DATASET OVERVIEW
+----------------
+Total Claims: 100,000
+Legitimate: 95,000 (95.0%)
+Fraudulent: 5,000 (5.0%)
+  - Upcoding: 3,000 (60% of fraud)
+  - Phantom Billing: 2,000 (40% of fraud)
+
+Date Range: 2024-01-01 to 2024-12-31
+Unique Providers: 650
+Unique Patients: 94,733
+
+
+================================================================================
+1. UPCODING SIGNALS
+================================================================================
+
+PATTERN 1: E&M Code 99215 Overuse
+----------------------------------
+- Legitimate providers: 99213 most common (49.9% of E&M codes)
+- Fraudulent providers: 99215 most common (55.7% of E&M codes)
+- KEY SIGNAL: Fraudsters use 99215 code 5.5x MORE often than legitimate providers
+- Interpretation: 99215 is the highest-paid office visit code. Upcoding fraud
+  involves billing 99215 (complex visit) when 99213 (routine visit) is justified.
+
+PATTERN 2: Elevated Claim Amounts
+----------------------------------
+- Legitimate avg: $180.40
+- Fraudulent avg: $246.68
+- KEY SIGNAL: Fraud claims are 1.37x HIGHER on average
+- Amount Range: Fraudulent claims cluster in $200-$300 range vs $150-$200 for legit
+- Interpretation: Higher E&M codes = higher reimbursement = inflated amounts
+
+PATTERN 3: Provider-Level 99215 Usage Rate
+-------------------------------------------
+- Providers with >50% usage of 99215 show elevated fraud rates
+- High 99215 usage is a red flag even when individual claims look normal
+- KEY SIGNAL: Provider billing patterns matter more than individual claim amounts
+
+
+RECOMMENDATION FOR MODELING:
+----------------------------
+Create provider-level aggregated features:
+  - provider_99215_rate (% of claims using 99215)
+  - provider_avg_amount (average claim amount)
+  - provider_em_code_diversity (uses all E&M levels or just high codes?)
+
+
+================================================================================
+2. PHANTOM BILLING SIGNALS
+================================================================================
+
+PATTERN 1: Weekend Service Billing
+-----------------------------------
+- Weekday fraud rate: 4.83%
+- Weekend fraud rate: 5.33%
+- KEY SIGNAL: Weekend billing shows 1.1x HIGHER fraud rate
+- Interpretation: Phantom billing often involves backdating services to weekends
+  when fewer staff are present to verify service actually occurred.
+
+PATTERN 2: High-Volume Providers
+---------------------------------
+- Providers with >300 claims/year show elevated fraud patterns
+- High volume may indicate billing for services never rendered
+- KEY SIGNAL: Unusually high patient throughput warrants investigation
+
+PATTERN 3: Low Patient Diversity
+---------------------------------
+- Phantom billing providers tend to have fewer unique patients
+- Same small patient pool billed repeatedly for fabricated services
+- KEY SIGNAL: High claims-per-patient ratio is suspicious
+
+
+RECOMMENDATION FOR MODELING:
+----------------------------
+Create temporal and volume features:
+  - is_weekend (binary: service on Sat/Sun)
+  - provider_claim_volume (total claims by provider)
+  - provider_unique_patients (patient diversity)
+  - claims_per_patient_ratio (volume / unique patients)
+
+
+================================================================================
+3. FEATURE CORRELATIONS
+================================================================================
+
+CORRELATION WITH FRAUD (is_fraud):
+-----------------------------------
+1. claim_amount:        +0.281 (MODERATE POSITIVE) ★★★
+2. patient_age:         +0.076 (WEAK POSITIVE)
+3. is_weekend:          +0.011 (WEAK POSITIVE)
+4. em_level:            +NaN (needs encoding)
+
+INTERPRETATION:
+---------------
+- claim_amount is the STRONGEST single predictor (0.281 correlation)
+- patient_age shows weak signal (older patients = slightly higher fraud)
+- is_weekend has minimal correlation (1.1x higher rate but weak correlation)
+- E&M code level needs proper encoding (currently categorical)
+
+MULTI-FEATURE PATTERNS:
+-----------------------
+- claim_amount + procedure_code (99215) together are powerful
+- provider_npi aggregations will likely boost signal strength
+- Temporal patterns (day_of_week, month) may reveal seasonal fraud
+
+
+RECOMMENDATION FOR MODELING:
+----------------------------
+Feature priority (high to low):
+  1. claim_amount (continuous)
+  2. procedure_code (categorical: 99212-99215)
+  3. Provider-level aggregates (99215_rate, avg_amount, volume)
+  4. is_weekend (binary)
+  5. specialty (categorical)
+  6. patient_age (continuous)
+
+
+================================================================================
+4. CLASS IMBALANCE
+================================================================================
+
+IMBALANCE RATIO: 95% Legitimate : 5% Fraudulent (19:1 ratio)
+
+CHALLENGES:
+-----------
+- Model will bias toward majority class (predict everything as legitimate)
+- Precision/Recall tradeoff: High precision (few false alarms) vs High recall
+  (catch all fraud) are competing goals in imbalanced datasets
+- Accuracy is misleading metric (can get 95% accuracy by predicting all legit)
+
+MITIGATION STRATEGIES:
+----------------------
+
+Strategy 1: SMOTE (Synthetic Minority Over-sampling Technique)
+  - Synthetically generate fraudulent cases to balance training data
+  - Apply only to training set, never to validation/test sets
+  - Use imblearn library: SMOTE(sampling_strategy=0.3) to get 70:30 ratio
+
+Strategy 2: Class Weights
+  - XGBoost: scale_pos_weight = sum(negative)/sum(positive) = 19
+  - Penalize misclassifying fraud cases more heavily
+  - Isolation Forest: contamination=0.05 (expected fraud rate)
+
+Strategy 3: Threshold Tuning
+  - Default threshold: 0.5 probability cutoff
+  - Lower threshold (e.g., 0.3) to catch more fraud (higher recall)
+  - Use precision-recall curve to find optimal threshold for business needs
+
+Strategy 4: Ensemble Voting
+  - Combine multiple models with different strengths
+  - Rules Engine catches blatant patterns (high precision)
+  - Isolation Forest catches anomalies (broader net)
+  - XGBoost catches complex patterns (balanced)
+  - Final prediction: weighted vote or majority vote
+
+
+EVALUATION METRICS TO USE:
+---------------------------
+1. F1-Score (harmonic mean of precision/recall) - PRIMARY METRIC
+2. Precision (of fraudulent predictions) - Minimize false alarms
+3. Recall (of fraudulent cases) - Catch as much fraud as possible
+4. ROC-AUC (overall model discrimination ability)
+5. Precision-Recall AUC (better for imbalanced data than ROC-AUC)
+
+DO NOT USE:
+-----------
+- Accuracy (misleading with 95:5 imbalance)
+
+
+================================================================================
+5. KEY RECOMMENDATIONS FOR MODELING
+================================================================================
+
+FEATURE ENGINEERING PRIORITIES:
+--------------------------------
+
+MUST-HAVE FEATURES (28 total planned):
+1. Original features (9): claim_id, provider_npi, specialty, procedure_code,
+   diagnosis_code, claim_amount, date_of_service, patient_age, patient_gender
+
+2. Temporal features (5):
+   - day_of_week (0-6)
+   - month (1-12)
+   - is_weekend (binary)
+   - quarter (1-4)
+   - day_of_year (1-365)
+
+3. Provider aggregates (7):
+   - provider_claim_count (volume)
+   - provider_avg_amount (average billing)
+   - provider_99215_rate (upcoding signal)
+   - provider_fraud_rate (historical fraud %)
+   - provider_unique_patients (patient diversity)
+   - provider_claims_per_patient (volume/diversity ratio)
+   - provider_weekend_rate (% weekend billing)
+
+4. Claim-level features (7):
+   - amount_vs_provider_avg (deviation from provider's norm)
+   - amount_vs_specialty_avg (deviation from specialty norm)
+   - amount_vs_em_code_avg (deviation from E&M code norm)
+   - is_high_em_code (99215 binary flag)
+   - patient_age_binned (categorical: <18, 18-40, 41-65, 65+)
+   - days_since_last_claim_this_patient (temporal spacing)
+   - em_code_numeric (99212=1, 99213=2, 99214=3, 99215=4)
+
+
+MODEL ARCHITECTURE (3-LAYER ENSEMBLE):
+---------------------------------------
+
+Layer 1: RULES ENGINE (High Precision, Narrow Coverage)
+  - Flag if provider_99215_rate > 0.6 AND claim_amount > $250
+  - Flag if is_weekend AND provider_weekend_rate > 0.6
+  - Flag if claim_amount > 2x specialty average
+  - Expected: 10-20% recall, 90%+ precision (catch obvious fraud)
+
+Layer 2: ISOLATION FOREST (Unsupervised Anomaly Detection)
+  - Contamination = 0.05 (5% expected fraud)
+  - Input features: amount, provider aggregates, temporal
+  - Expected: 40-50% recall, 60-70% precision (catch unusual patterns)
+
+Layer 3: XGBOOST CLASSIFIER (Supervised ML, Balanced Performance)
+  - scale_pos_weight = 19 (class imbalance handling)
+  - Input features: ALL 28 engineered features
+  - Hyperparameters: max_depth=6, n_estimators=200, learning_rate=0.1
+  - Expected: 70-80% recall, 70-80% precision (best overall performance)
+
+ENSEMBLE LOGIC:
+  - If Rules Engine flags: HIGH RISK (auto-flag)
+  - Else if Isolation Forest + XGBoost both flag: MEDIUM RISK (review)
+  - Else if only XGBoost flags: LOW RISK (monitor)
+  - Else: LEGITIMATE
+
+
+NEXT STEPS:
+-----------
+1. ✅ COMPLETE: EDA visualizations and insights (Task 1.3, 1.4)
+2. 🔄 TODO: Feature engineering script (Task 1.5)
+   - Create all 28 features
+   - Save to billing_fraud_features.csv
+3. 🔄 TODO: Train all 3 models (Task 1.6)
+   - Rules engine: simple if/else logic
+   - Isolation Forest: sklearn.ensemble.IsolationForest
+   - XGBoost: xgboost.XGBClassifier with SMOTE
+4. 🔄 TODO: Backend integration (Task 2.2+)
+   - Load trained models in FastAPI
+   - Create /api/v1/predict endpoint
+5. 🔄 TODO: Frontend dashboard (Task 3.4, 3.5)
+   - Display KPIs and high-risk claims
+   - Claim analysis form
+
+
+================================================================================
+CRITICAL INSIGHTS FOR BACKEND ENGINEER (Person 2):
+================================================================================
+
+1. MODEL INPUT REQUIREMENTS:
+   - Expect 28 features (not raw 9 columns)
+   - Provider aggregates must be computed from historical data
+   - Use 80/20 train/test split with stratification
+
+2. PREDICTION OUTPUT FORMAT:
+   {
+     "claim_id": "CLM123456",
+     "risk_level": "HIGH" | "MEDIUM" | "LOW" | "LEGITIMATE",
+     "fraud_probability": 0.87,
+     "confidence_score": 0.92,
+     "risk_factors": [
+       "High 99215 usage (75% vs 10% average)",
+       "Amount 2.1x higher than specialty average",
+       "Weekend service billing"
+     ],
+     "layer_predictions": {
+       "rules_engine": true,
+       "isolation_forest": true,
+       "xgboost": 0.87
+     }
+   }
+
+3. PERFORMANCE TARGETS:
+   - Minimum 70% F1-score on test set
+   - Precision ≥ 70% (control false alarms)
+   - Recall ≥ 70% (catch most fraud)
+   - Inference time < 100ms per claim
+
+
+================================================================================
+END OF EDA INSIGHTS DOCUMENT
+Generated: 2026-12-24
+Next Task: 1.5 - Feature Engineering
+================================================================================

@@ -5,7 +5,7 @@ Enterprise-grade real-time fraud detection platform for healthcare billing. Uses
 ## Hackathon
 
 **EXL × IIT Madras Shaastra 2027**
-Team: Skewed & Confused
+Team: Skewed & Confused (3 members)
 
 ---
 

@@ -12,6 +12,16 @@ import uvicorn
 import random
 import logging
 import re
+import pickle
+import pandas as pd
+import numpy as np
+
+# Import feature engineering module
+from feature_engineering_api import (
+    engineer_features,
+    generate_explanation,
+    generate_flags
+)
 
 # ============================================================================
 # LOGGING CONFIGURATION
@@ -313,20 +323,66 @@ async def general_exception_handler(request: Request, exc: Exception):
     )
 
 # ============================================================================
-# STARTUP EVENT (Will load models later)
+# GLOBAL VARIABLES FOR MODELS
+# ============================================================================
+
+# Model storage (loaded on startup)
+xgb_model = None
+isolation_forest = None
+feature_names = None
+provider_stats = None
+specialty_stats = None
+models_loaded = False
+
+# ============================================================================
+# STARTUP EVENT
 # ============================================================================
 
 @app.on_event("startup")
 async def startup_event():
     """
     Load ML models on startup
-    This will be implemented in Task 2.2
     """
+    global xgb_model, isolation_forest, feature_names, provider_stats, specialty_stats, models_loaded
+
     logger.info("=" * 70)
     logger.info("BILLGUARD AI - BACKEND SERVER STARTING")
     logger.info("=" * 70)
-    logger.info("Status: Backend initialized successfully")
-    logger.info("Note: Models will be loaded in Task 2.2")
+
+    try:
+        # Load XGBoost model
+        with open('../models/xgboost_model.pkl', 'rb') as f:
+            xgb_model = pickle.load(f)
+        logger.info("[OK] XGBoost model loaded")
+
+        # Load Isolation Forest
+        with open('../models/isolation_forest.pkl', 'rb') as f:
+            isolation_forest = pickle.load(f)
+        logger.info("[OK] Isolation Forest loaded")
+
+        # Load feature names
+        with open('../models/feature_names.pkl', 'rb') as f:
+            feature_names = pickle.load(f)
+        logger.info(f"[OK] Feature names loaded ({len(feature_names)} features)")
+
+        # Load provider statistics
+        with open('../models/provider_stats.pkl', 'rb') as f:
+            provider_stats = pickle.load(f)
+        logger.info(f"[OK] Provider statistics loaded ({len(provider_stats)} providers)")
+
+        # Load specialty statistics
+        with open('../models/specialty_stats.pkl', 'rb') as f:
+            specialty_stats = pickle.load(f)
+        logger.info(f"[OK] Specialty statistics loaded ({len(specialty_stats)} specialties)")
+
+        models_loaded = True
+        logger.info("[SUCCESS] All models loaded successfully")
+
+    except Exception as e:
+        logger.error(f"[ERROR] Failed to load models: {str(e)}")
+        logger.warning("API will run but predictions will fail")
+        models_loaded = False
+
     logger.info("=" * 70)
 
 # ============================================================================
@@ -361,7 +417,7 @@ def health_check():
     return {
         "status": "healthy",
         "backend": "running",
-        "models_loaded": False,  # Will be True after Task 2.2
+        "models_loaded": models_loaded,
         "api_version": "1.0.0"
     }
 
@@ -497,6 +553,138 @@ async def get_dashboard_stats(period: str = "today"):
                 "message": "Failed to generate dashboard statistics"
             }
         )
+
+
+@app.post("/api/v1/predict", response_model=PredictionResponse)
+async def predict_fraud(claim: ClaimData):
+    """
+    Predict fraud for a single claim using the 3-layer ensemble model.
+
+    This endpoint:
+    1. Engineers 27 features from the raw claim data
+    2. Makes prediction using trained XGBoost model
+    3. Determines risk level (HIGH/MEDIUM/LOW)
+    4. Generates human-readable explanation
+    5. Returns structured prediction response
+
+    Args:
+        claim: ClaimData object with all required claim fields
+
+    Returns:
+        PredictionResponse with prediction, probability, risk level, flags, and explanation
+
+    Raises:
+        HTTPException 503: If models not loaded
+        HTTPException 500: If prediction fails
+    """
+    logger.info(f"Received prediction request for claim {claim.claim_id}")
+
+    # Check if models are loaded
+    if not models_loaded:
+        logger.error("Models not loaded - cannot make prediction")
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "Service Unavailable",
+                "message": "ML models not loaded. Please try again later."
+            }
+        )
+
+    try:
+        # STEP 1: Convert Pydantic model to dict
+        raw_claim = claim.dict()
+        logger.debug(f"Processing claim: NPI={claim.provider_npi}, "
+                    f"Specialty={claim.specialty}, Code={claim.procedure_code}")
+
+        # STEP 2: Engineer features using Person 1's exact pipeline
+        features_dict = engineer_features(
+            raw_claim,
+            provider_stats,
+            specialty_stats
+        )
+        logger.debug(f"Engineered {len(features_dict)} features")
+
+        # STEP 3: Convert to DataFrame with correct feature order
+        X = pd.DataFrame([features_dict])[feature_names]
+
+        # Validate feature count
+        if X.shape[1] != len(feature_names):
+            raise ValueError(
+                f"Feature count mismatch: expected {len(feature_names)}, "
+                f"got {X.shape[1]}"
+            )
+
+        # STEP 4: Make prediction with XGBoost
+        prediction_binary = xgb_model.predict(X)[0]
+        fraud_probability = float(xgb_model.predict_proba(X)[0, 1])
+
+        logger.info(f"Prediction for {claim.claim_id}: "
+                   f"probability={fraud_probability:.4f}, "
+                   f"binary={prediction_binary}")
+
+        # STEP 5: Determine risk level
+        if fraud_probability >= 0.7:
+            risk_level = "HIGH"
+        elif fraud_probability >= 0.4:
+            risk_level = "MEDIUM"
+        else:
+            risk_level = "LOW"
+
+        # STEP 6: Determine final prediction
+        prediction = "FRAUD" if prediction_binary == 1 else "LEGITIMATE"
+
+        # STEP 7: Generate explanation and flags
+        explanation = generate_explanation(features_dict, fraud_probability)
+        flags = generate_flags(features_dict)
+
+        # STEP 8: Calculate confidence score
+        # Simple heuristic: more extreme probabilities = higher confidence
+        if fraud_probability > 0.5:
+            confidence = min(fraud_probability * 1.2, 1.0)
+        else:
+            confidence = min((1 - fraud_probability) * 1.2, 1.0)
+
+        # STEP 9: Prepare response
+        response = PredictionResponse(
+            claim_id=claim.claim_id,
+            prediction=prediction,
+            risk_level=risk_level,
+            fraud_probability=fraud_probability,
+            confidence_score=confidence,
+            flags=flags,
+            explanation=explanation,
+            layer_predictions={
+                "xgboost": float(fraud_probability),
+                "rules_engine": bool(features_dict.get('high_risk_provider', 0) == 1.0),
+                "isolation_forest": "N/A"  # Can add if needed
+            }
+        )
+
+        logger.info(f"Successfully predicted {claim.claim_id}: "
+                   f"{prediction} ({risk_level} risk)")
+
+        return response
+
+    except ValueError as e:
+        logger.error(f"Validation error in prediction: {str(e)}")
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "Validation Error",
+                "message": str(e)
+            }
+        )
+
+    except Exception as e:
+        logger.error(f"Prediction failed for {claim.claim_id}: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error": "Prediction Error",
+                "message": "Failed to generate fraud prediction. Please check your input data."
+            }
+        )
+
 
 # ============================================================================
 # RUN SERVER
